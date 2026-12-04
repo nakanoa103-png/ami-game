@@ -41,7 +41,7 @@
     <kbd>矢印</kbd>/<kbd>WASD</kbd> 王様を動かす（兵は陣形を保って自動でついてくる）
     <kbd>クリック</kbd> その場所へ王様が自動で歩く（敵をクリックで王様が攻撃）<br>
     <kbd>1</kbd>〜<kbd>4</kbd> 陣形切り替え　<kbd>Space</kbd> オート進軍　<kbd>M</kbd> 音楽 ON/OFF<br>
-    敵に体当たりで戦闘。勝敗は「ちから」の差で決まる確率勝負。3勝した兵は昇格。灰色の捕虜に近づくと仲間になる。<br>
+    敵に体当たりで戦闘。勝敗は「ちから」の差で決まる確率勝負。2勝した兵は昇格して全快。傷ついた兵（退マーク）は王様の後ろに下がって回復する。灰色の捕虜に近づくと仲間になる。<br>
     オート中は捕虜を助けに寄り道し、仲間が戦っている間は待つ。兵は王様に迫る敵を迎え撃ち、魔王は護衛を倒せば兵も挑める（誰が倒してもクリア）。王様は♥の回数だけふんばれる。
   </p>
 </div>
@@ -158,6 +158,10 @@ function newGame(){
     const y=freeSpot(x);if(y<0)continue;
     add('neutral',rnd()<0.3?'knight':'pawn',x,y);
   }
+  // 親衛隊が出始める中盤に、騎士の援軍を配置
+  for(const[at,k]of[[0.48,'knight'],[0.49,'knight'],[0.72,'knight']]){
+    const x=(MW*at)|0,y=freeSpot(x);if(y>=0)add('neutral',k,x,y);
+  }
   // 城の手前に、最後の援軍（捕虜の騎士・歩兵）を配置
   for(const[dx,k]of[[14,'knight'],[14,'knight'],[13,'pawn'],[13,'pawn']]){
     const x=MW-dx,y=freeSpot(x);if(y>=0)add('neutral',k,x,y);
@@ -210,8 +214,8 @@ function resolve(b){
   if(w.side==='ally'){
     w.wins++;
     if(w===leader){w.max=Math.min(330,w.max+15);w.pow=Math.min(w.max,w.pow+15);}
-    else if(!w.pro&&w.wins>=3){w.pro=true;w.max=w.pow=KINDS[w.kind].pro;say(KINDS[w.kind].name+'が昇格した！（全快）');sfx('promo');}
-    else w.pow=Math.max(Math.round(w.max*0.5),Math.round(w.pow*0.92)); // 勝っても傷つく（休めば回復）
+    else if(!w.pro&&w.wins>=2){w.pro=true;w.max=w.pow=KINDS[w.kind].pro;say(KINDS[w.kind].name+'が昇格した！（全快）');sfx('promo');}
+    else w.pow=Math.max(Math.round(w.max*0.5),Math.round(w.pow*0.82)); // 勝っても傷つく（下がって休めば回復）
     sfx('win');
   }else{w.pow=Math.max(10,Math.round(w.pow*0.85));sfx('lose');}
   if(l===leader){state='over';stopMusic();sfx('over');}
@@ -288,16 +292,21 @@ function freeNear(x,y,taken){
 function moveAllies(){
   const L=leader;
   const al=units.filter(u=>u.side==='ally'&&u!==L&&u.alive);
-  al.sort((a,b)=>b.pow-a.pow||a.id-b.id);
+  // 傷ついた兵（ちからが90%以下）は王様の後ろへ下がり、治りきるまで前に出ない
+  for(const u of al){if(u.pow<=u.max*0.9)u.back=true;else if(u.pow>=u.max)u.back=false;}
+  al.sort((a,b)=>(!!b.back-!!a.back)||b.pow-a.pow||a.id-b.id);
+  const REAR=[[-1,0],[-1,-1],[-1,1],[-2,0],[-2,-1],[-2,1],[-1,-2],[-1,2],[-3,0],[-2,-2],[-2,2],[-3,-1],[-3,1]];
+  let ri=0,fi=0;
   const slots=FORMS[formation].slots,taken=new Set();
   const ens=units.filter(u=>u.side==='enemy'&&u.alive&&Math.abs(u.x-L.x)+Math.abs(u.y-L.y)<=7);
   al.forEach((u,i)=>{
-    const s=slots[i%slots.length];
+    const s=u.back?REAR[ri++%REAR.length]:slots[fi++%slots.length];
     let[tx,ty]=freeNear(L.x+s[0],L.y+s[1],taken);
     taken.add(idx(tx,ty));
     if(u.busy)return;
     let atk=null,bd=99;
     for(const e of ens){
+      if(u.back)break; // 下がっている兵は自分から戦いに行かない
       if(!e.alive||e.busy)continue;
       const d=Math.abs(e.x-u.x)+Math.abs(e.y-u.y);
       const dl=Math.abs(e.x-L.x)+Math.abs(e.y-L.y);
@@ -325,12 +334,12 @@ function moveAllies(){
         }
       }
     }
-    if(u.nudge===tickN&&!atk){const[nx,ny]=freeNear(tx+1,ty,taken);tx=nx;ty=ny;}
+    if(u.nudge===tickN&&!atk&&!u.back){const[nx,ny]=freeNear(tx+1,ty,taken);tx=nx;ty=ny;}
     if(atk){tx=atk.x;ty=atk.y;}
-    else if(u.esc&&tickN<u.esc.until)[tx,ty]=freeNear(L.x+u.esc.dx,L.y+u.esc.dy,taken);
+    else if(!u.back&&u.esc&&tickN<u.esc.until)[tx,ty]=freeNear(L.x+u.esc.dx,L.y+u.esc.dy,taken);
     if(u.x===tx&&u.y===ty){u.stuck=0;return;}
     const f=bfs(tx,ty,Math.min(u.x,tx)-10,Math.max(u.x,tx)+10);
-    const ok=stepField(u,f,{swap:u.stuck>5||!!(u.esc&&tickN<u.esc.until),attack:o=>o===atk||winP(u,o)>=0.5});
+    const ok=stepField(u,f,{swap:u.stuck>5||!!(u.esc&&tickN<u.esc.until),attack:o=>!u.back&&(o===atk||winP(u,o)>=0.5)});
     u.stuck=ok?0:u.stuck+1;
   });
 }
@@ -421,6 +430,7 @@ function drawUnit(u,x,y,now){
     }else{
       g.fillStyle=neutral?'#777':'#335f9e';g.beginPath();g.arc(c,hy-2,hr,Math.PI,0);g.fill();
     }
+    if(u.back){g.fillStyle='#ffcf6b';g.font='bold 11px sans-serif';g.textAlign='center';g.fillText('退',c+13,hy-6);}
     if(u.pro){g.fillStyle='#ffd23e';g.fillRect(c-bw/2,by+bh-4,bw,3);g.beginPath();g.arc(c,by+6,3,0,7);g.fill();}
     if(neutral){g.strokeStyle='#5a4a2a';g.lineWidth=2;g.beginPath();g.moveTo(c-bw/2,by+5);g.lineTo(c+bw/2,by+5);g.moveTo(c-bw/2,by+11);g.lineTo(c+bw/2,by+11);g.stroke();
       if(((now/400)|0)&1){g.fillStyle='#fff';g.font='bold 12px sans-serif';g.textAlign='center';g.fillText('!',c,hy-12);}}
