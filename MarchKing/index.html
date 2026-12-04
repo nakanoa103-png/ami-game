@@ -548,7 +548,7 @@ function startMusic(){
   if(!musicOn)return;initAudio();
   if(!bgm.src)bgm.src='bgm.mp3';
   bgm.currentTime=0;
-  bgm.play().then(()=>{useFile=true;}).catch(()=>{useFile=false;if(musicOn&&state==='play')startSynth();});
+  bgm.play().then(()=>{useFile=true;if(document.hidden)bgm.pause();}).catch(()=>{useFile=false;if(musicOn&&state==='play'&&!document.hidden)startSynth();});
 }
 function stopMusic(){bgm.pause();if(synthTimer){clearInterval(synthTimer);synthTimer=null;}}
 function sfx(k){
@@ -615,6 +615,13 @@ document.querySelectorAll('#pad button').forEach(b=>{
 for(const ev of['contextmenu','selectstart','dragstart'])document.addEventListener(ev,e=>e.preventDefault());
 // 十字ボタンと画面の長押しを、ブラウザの標準動作より先に止める
 for(const el of[cv,document.getElementById('pad')])el.addEventListener('touchstart',e=>e.preventDefault(),{passive:false});
+// 画面を離れたら（ホームに戻る・別タブ・最小化・ページを閉じる）音を完全に止め、戻ったら再開する
+function silence(){stopMusic();if(AC&&AC.state==='running')AC.suspend();}
+document.addEventListener('visibilitychange',()=>{
+  if(document.hidden)silence();
+  else if(AC){AC.resume();if(state==='play')startMusic();}
+});
+addEventListener('pagehide',silence);
 syncButtons();
 requestAnimationFrame(loop);
 </script>
