@@ -1,0 +1,841 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>とつげき行進曲 号令版</title>
+<style>
+  html,body{margin:0;background:#1b1f2a;color:#eee;font-family:"Segoe UI","Hiragino Sans","Meiryo",sans-serif;}
+  /* スマホの長押しで「コピー」などのメニューや文字選択が出ないようにする */
+  html,body,#wrap,#wrap *{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent;}
+  #wrap #pad,#wrap #pad button,#wrap canvas{touch-action:none;}
+  #wrap button{touch-action:manipulation;}
+  #wrap{max-width:820px;margin:0 auto;padding:10px;box-sizing:border-box;}
+  canvas{width:100%;display:block;background:#000;border-radius:6px;image-rendering:pixelated;touch-action:manipulation;}
+  .row{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;align-items:center;}
+  button{background:#2f3850;color:#eee;border:1px solid #55607f;border-radius:6px;padding:8px 10px;font-size:14px;cursor:pointer;touch-action:manipulation;}
+  button.on{background:#d9a520;color:#222;border-color:#ffd65a;font-weight:bold;}
+  #pad{display:grid;grid-template-columns:repeat(3,48px);grid-template-rows:repeat(2,44px);gap:4px;margin-left:auto;}
+  #pad button{padding:0;font-size:18px;}
+  .help{font-size:13px;line-height:1.7;color:#aab;margin:10px 2px;}
+  kbd{background:#333b52;border-radius:4px;padding:1px 5px;}
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="c" width="800" height="480"></canvas>
+  <div class="row">
+    <span>陣形</span>
+    <button class="fbtn" data-f="0">1 よこ陣</button>
+    <button class="fbtn" data-f="1">2 たて列</button>
+    <button class="fbtn" data-f="2">3 やじり</button>
+    <button class="fbtn" data-f="3">4 まもり</button>
+    <button id="autoBtn">オート進軍</button>
+    <button id="musicBtn">♪ 音</button>
+    <button id="holdBtn">Q 待機</button>
+    <button id="hornBtn">E 集合ラッパ</button>
+    <div id="pad">
+      <span></span><button data-d="0,-1">▲</button><span></span>
+      <button data-d="-1,0">◀</button><button data-d="0,1">▼</button><button data-d="1,0">▶</button>
+    </div>
+  </div>
+  <p class="help">
+    <kbd>矢印</kbd>/<kbd>WASD</kbd> 王様を動かす（兵は陣形を保って自動でついてくる）
+    <kbd>クリック</kbd> その場所へ王様が自動で歩く（敵をクリックで王様が攻撃）<br>
+    <kbd>1</kbd>〜<kbd>4</kbd> 陣形切り替え　<kbd>Space</kbd> オート進軍　<kbd>M</kbd> 音（音楽・効果音）ON/OFF<br>
+    <kbd>Q</kbd> 待機（兵はその場を守る）　<kbd>E</kbd> 集合ラッパ（王様のもとへ戻る。オート進軍を始めても集合）<br>
+    <b>鼓舞オーラ</b>：王様の周りの光の輪に入っている兵は、ちからが1.25倍（水色の▲）。<br>
+    <b>敵の武将</b>（2人）：兵が突っ込むと返り討ちにあいやすい。<kbd>Q</kbd>で兵を待たせ、王様で体当たりすると一騎打ち（先に3本）。勝つと王様が強くなり、周りの敵は逃げ出し、魔王も弱くなる。兵が待機して見守っていれば、さらに兵が全快して士気が上がる。負けると王様がやられる。武将の頭上の「勝ち目」を見て、自信がなければ先に進んで強くなってから戻ろう。<br>
+    敵に体当たりで戦闘。勝敗は「ちから」の差で決まる確率勝負。2勝した兵は昇格して全快。傷ついた兵（退マーク）は王様の後ろに下がって回復する。灰色の捕虜に近づくと仲間になる（兵が少ないときほど多く現れ、騎士が足りなければ騎士が出やすい）。<br>
+    オート中は捕虜を助けに寄り道し、仲間が戦っている間は待つ。兵は王様に迫る敵を迎え撃ち、魔王は護衛を倒せば兵も挑める（誰が倒してもクリア）。王様は♥の回数だけふんばれる。
+  </p>
+</div>
+<script>
+'use strict';
+const cv=document.getElementById('c'),g=cv.getContext('2d');
+const LIVES=1; // 王様のふんばり回数（多いほど易しい）
+const T=40,VW=20,MW=220,MH=11,HUD=40,TICK=160;
+const GRASS=0,TREE=1,ROCK=2,WALL=3;
+const AURA_R2=10,AURA=1.25; // 鼓舞オーラ：王様の周り（距離の2乗がこの値以下）の兵は、ちからがAURA倍
+const RALLY_TICKS=30;       // 集合ラッパのあと、兵が寄り道せず戻ることを優先する時間
+const DIRS=[[1,0],[0,-1],[0,1],[-1,0]];
+const KINDS={
+  leader:{pow:180,name:'王様'},
+  pawn:{pow:40,pro:90,name:'歩兵'},
+  knight:{pow:100,pro:170,name:'騎士'},
+  grunt:{pow:30},soldier:{pow:60},heavy:{pow:110},elite:{pow:140},boss:{pow:250},general:{pow:120}
+};
+// 敵の武将（マップ上の位置は横幅に対する割合）
+const GENERALS=[{at:0.36,name:'鉄鬼将ガンテツ',pow:155},{at:0.66,name:'黒牙将クロキバ',pow:200}];
+const BOSS_DOWN=30;                // 一騎打ちで武将を倒すたびに、魔王のちからがこれだけ下がる
+const GEN_GUARD=0.3;               // 兵が武将に勝てる確率の割引（小さいほど返り討ちにあう）
+const DUEL_WIN=3;                  // 一騎打ちは、先に3本取った方の勝ち
+const MORALE=1.2,MORALE_TICKS=250; // 士気高揚：一騎打ちに勝つと、しばらく兵のちからがMORALE倍
+let moraleT=0,cheerT=0,banner=null;
+function alt(n){const a=[0];for(let i=1;i<=n;i++)a.push(-i,i);return a;}
+const FORMS=[
+  {name:'よこ陣',slots:(()=>{const s=[];for(const dx of[2,1,-1,-2])for(const dy of alt(4))s.push([dx,dy]);return s;})()},
+  {name:'たて列',slots:(()=>{const s=[[1,0],[2,0],[3,0]];for(let i=1;i<=30;i++)s.push([-i,0]);return s;})()},
+  {name:'やじり',slots:(()=>{const s=[[3,0],[2,-1],[2,1],[2,0],[1,-2],[1,2],[1,-1],[1,1],[1,0],[0,-3],[0,3],[0,-2],[0,2],[0,-1],[0,1]];
+    for(const dx of[-1,-2,-3,-4])for(const dy of alt(dx===-1?4:2))s.push([dx,dy]);return s;})()},
+  // まもり：王様を全方向から囲む。兵が少なくても隙間が偏らないよう、前→後ろ→上→下…と等間隔に埋める
+  {name:'まもり',slots:(()=>{const s=[];for(let r=1;r<=3;r++){
+    const cells=[];
+    for(let dx=-r;dx<=r;dx++)for(let dy=-r;dy<=r;dy++)if(Math.max(Math.abs(dx),Math.abs(dy))===r)cells.push([dx,dy]);
+    const ang=c=>Math.atan2(c[1],c[0]);
+    const angDiff=(a,b)=>{let d=Math.abs(a-b)%(2*Math.PI);return d>Math.PI?2*Math.PI-d:d;};
+    const picked=[cells.find(c=>c[0]===r&&c[1]===0)];
+    const rest=cells.filter(c=>c!==picked[0]);
+    while(rest.length){
+      let bi=0,bv=-1;
+      rest.forEach((c,i)=>{const m=Math.min(...picked.map(p=>angDiff(ang(c),ang(p))));if(m>bv){bv=m;bi=i;}});
+      picked.push(rest.splice(bi,1)[0]);
+    }
+    s.push(...picked);}
+    // 前衛を厚く：強い兵から順に、正面→斜め前→2列目の前、の順で埋める（その後に側面・後方）
+    const pre=[[1,0],[1,-1],[1,1],[2,0],[2,-1],[2,1],[0,-1],[0,1],[-1,0],[3,0],[2,-2],[2,2],[0,-2],[0,2],[-1,-1],[-1,1]];
+    return pre.concat(s.filter(c=>!pre.some(p=>p[0]===c[0]&&p[1]===c[1])));})()}
+];
+
+let map,occ,units,battles,leader,tickN,state='title',msg='',msgT=0,formation=0,auto=false,holdT=0;
+let lastTick=0,advField,fx=[],goal=null,nid=1;
+const rnd=Math.random;
+const idx=(x,y)=>x+y*MW;
+const inb=(x,y)=>x>=0&&y>=0&&x<MW&&y<MH;
+const walk=(x,y)=>inb(x,y)&&map[idx(x,y)]===GRASS;
+const inAura=u=>u.side==='ally'&&u!==leader&&(u.x-leader.x)**2+(u.y-leader.y)**2<=AURA_R2;
+// 戦いに使う、いまのちから（鼓舞オーラと士気高揚を反映）
+const eff=u=>{let m=inAura(u)?AURA:1;if(u.side==='ally'&&u!==leader&&tickN<moraleT)m*=MORALE;return m===1?u.pow:Math.round(u.pow*m);};
+const winP=(a,b)=>{const p=eff(a),q=eff(b);return p*p/(p*p+q*q);};
+
+function bfs(tx,ty,x0,x1){
+  const f=new Int16Array(MW*MH).fill(9999);
+  if(!inb(tx,ty))return f;
+  x0=Math.max(0,x0);x1=Math.min(MW-1,x1);
+  const q=[idx(tx,ty)];f[q[0]]=0;
+  for(let h=0;h<q.length;h++){
+    const i=q[h],x=i%MW,y=(i-x)/MW,d=f[i]+1;
+    for(const[dx,dy]of DIRS){
+      const nx=x+dx,ny=y+dy;
+      if(nx<x0||nx>x1||ny<0||ny>=MH)continue;
+      const j=idx(nx,ny);
+      if(map[j]!==GRASS||f[j]<=d)continue;
+      f[j]=d;q.push(j);
+    }
+  }
+  return f;
+}
+
+function add(side,kind,x,y){
+  const u={side,kind,x,y,ox:x,oy:y,pow:KINDS[kind].pow,max:KINDS[kind].pow,wins:0,pro:false,busy:false,alive:true,stuck:0,id:nid++};
+  units.push(u);occ[idx(x,y)]=u;return u;
+}
+function freeSpot(x){
+  for(let t=0;t<30;t++){
+    const y=(rnd()*MH)|0;
+    if(walk(x,y)&&!occ[idx(x,y)]&&advField[idx(x,y)]<9999)return y;
+  }
+  return -1;
+}
+function newGame(){
+  for(;;){
+    map=new Uint8Array(MW*MH);
+    for(let x=9;x<MW-10;x++)for(let y=0;y<MH;y++){
+      const r=rnd();if(r<0.10)map[idx(x,y)]=TREE;else if(r<0.14)map[idx(x,y)]=ROCK;
+    }
+    for(let x=30;x<MW-20;x+=26+((rnd()*8)|0)){
+      const g1=1+((rnd()*4)|0),g2=6+((rnd()*4)|0);
+      for(let y=0;y<MH;y++){
+        if(y===g1||y===g1+1||y===g2||y===g2+1){map[idx(x,y)]=GRASS;map[idx(x-1,y)]=GRASS;map[idx(x+1,y)]=GRASS;}
+        else map[idx(x,y)]=ROCK;
+      }
+    }
+    for(let y=0;y<MH;y++){map[idx(MW-1,y)]=WALL;if(y!==5)map[idx(MW-2,y)]=WALL;}
+    advField=bfs(MW-3,5,0,MW-1);
+    if(advField[idx(4,5)]<9999)break;
+  }
+  occ=new Array(MW*MH).fill(null);units=[];battles=[];fx=[];nid=1;
+  tickN=0;auto=false;holdT=0;goal=null;msg='';rallyT=0;moraleT=0;cheerT=0;banner=null;
+  leader=add('ally','leader',4,5);leader.lives=LIVES;leader.blockT=0;leader.restT=0;
+  add('ally','knight',5,4);add('ally','knight',5,6);
+  add('ally','pawn',3,4);add('ally','pawn',3,6);add('ally','pawn',2,5);add('ally','pawn',3,5);
+  add('enemy','boss',MW-2,5);
+  for(const[x,y]of[[MW-5,4],[MW-5,6],[MW-7,5]])add('enemy','elite',x,y);
+  spawnGenerals();
+  for(let x=16;x<MW-9;x++){
+    if(rnd()>0.22)continue;
+    const y=freeSpot(x);if(y<0)continue;
+    const t=x/MW,r=rnd();let k;
+    if(t<0.25)k=r<0.8?'grunt':'soldier';
+    else if(t<0.5)k=r<0.4?'grunt':r<0.85?'soldier':'heavy';
+    else if(t<0.75)k=r<0.1?'grunt':r<0.55?'soldier':r<0.95?'heavy':'elite';
+    else k=r<0.25?'soldier':r<0.7?'heavy':'elite';
+    add('enemy',k,x,y);
+  }
+  planCaptives();spawnCaptives();
+  state='play';lastTick=performance.now();
+  say('すすめ！ 右の果ての城をめざせ');
+  syncButtons();
+}
+function say(s){msg=s;msgT=performance.now()+2600;}
+
+/* ---------- 捕虜：部隊の大きさに応じて、行く手に現れる ---------- */
+let spots=[],credit=0;
+// 兵の数ごとの、捕虜スポット1か所あたりの人数。多くても0にはしない
+const CAPTIVE_RATE=[[5,2.4],[8,1.7],[11,1.2],[14,0.7],[Infinity,0.3]]; // [この数以下なら, 人数]
+function planCaptives(){
+  spots=[];credit=0;
+  for(let x=18;x<MW-24;x+=9+((rnd()*5)|0))spots.push({x,mult:1});
+  spots.push({x:(MW*0.48)|0,mult:0.5,sure:true},{x:(MW*0.72)|0,mult:0.5,sure:true}); // 中盤の援軍（最低1人）
+  spots.push({x:MW-14,mult:2.5,sure:true});                                          // 城の手前の援軍（最低1人）
+  spots.sort((a,b)=>a.x-b.x);
+}
+// 王様が近づいたスポット（画面の少し先）に、そのときの部隊を見て捕虜を置く
+function spawnCaptives(){
+  while(spots.length&&spots[0].x<=leader.x+16){
+    const s=spots.shift();
+    // いまの兵と、まだ助けていない先の捕虜を合わせて数える
+    const army=units.filter(u=>u.alive&&u!==leader&&(u.side==='ally'||(u.side==='neutral'&&u.x>=leader.x-4)));
+    credit+=CAPTIVE_RATE.find(r=>army.length<=r[0])[1]*s.mult;
+    let n=Math.floor(credit);credit-=n;
+    if(s.sure&&n<1){n=1;credit=0;}
+    let total=army.length,knights=army.filter(u=>u.kind==='knight').length;
+    for(let i=0;i<n;i++){
+      const kind=captiveKind(knights,total,s.x/MW,s.sure&&i===0);
+      for(const dx of[0,1,2,3,-1]){
+        const x=s.x+dx,y=freeSpot(x);if(y<0)continue;
+        add('neutral',kind,x,y);total++;if(kind==='knight')knights++;break;
+      }
+    }
+  }
+}
+// 騎士の割合が目標より低ければ騎士が出やすく、高ければ歩兵が出やすい。敵が強い後半ほど目標は高め
+function captiveKind(knights,total,t,sure){
+  const goalShare=t<0.35?0.3:t<0.6?0.35:0.4,share=total?knights/total:0;
+  if(sure)return share>goalShare+0.1?'pawn':'knight';
+  return rnd()<(share<goalShare-0.1?0.7:share<goalShare?0.45:0.12)?'knight':'pawn';
+}
+
+/* ---------- movement / battle ---------- */
+function place(u,x,y){occ[idx(u.x,u.y)]=null;u.x=x;u.y=y;occ[idx(x,y)]=u;}
+function fight(a,b){
+  a.busy=b.busy=true;
+  const gen=a===leader&&b.kind==='general'?b:b===leader&&a.kind==='general'?a:null;
+  if(gen){gen.met=true;banner=null;battles.push({a:leader,b:gen,t:8,duel:true,ws:0,ls:0,watched:holding()});sfx('challenge');return;}
+  battles.push({a,b,t:4});sfx('clash');
+}
+
+/* ---------- 敵の武将と一騎打ち ---------- */
+function spawnGenerals(){
+  const made=[];
+  for(const G of GENERALS){
+    const x=(MW*G.at)|0;
+    for(let dx=-3;dx<=3;dx++)for(let y=3;y<=7;y++)map[idx(x+dx,y)]=GRASS; // 一騎打ちの場
+    made.push([x,G]);
+  }
+  advField=bfs(MW-3,5,0,MW-1);
+  for(const[x,G]of made){
+    const gen=add('enemy','general',x,5);gen.pow=gen.max=G.pow;gen.name=G.name;
+    for(const[dx,dy]of[[1,-2],[1,2],[2,0]])add('enemy','soldier',x+dx,5+dy).lord=gen; // 手勢
+  }
+}
+const dueling=()=>battles.some(b=>b.duel);
+// 一騎打ちに勝つ確率（先に3本。王様のふんばりも計算に入れる）
+function duelP(gen){
+  const p=winP(leader,gen);
+  const f=(w,l,v)=>w>=DUEL_WIN?1:l>=DUEL_WIN?(v>0?f(w+1,l-1,v-1):0):p*f(w+1,l,v)+(1-p)*f(w,l+1,v);
+  return f(0,0,leader.lives);
+}
+// 王様が武将に近づいたら名乗りを上げる（オート進軍はここで止まる）
+function checkGenerals(){
+  for(const e of units){
+    if(e.kind!=='general'||!e.alive||e.met||Math.abs(e.x-leader.x)>7)continue;
+    e.met=true;goal=null;if(auto)setAuto(false);
+    banner={a:e.name+'「王よ、一騎打ちを所望する！」',b:'Q で兵を待たせて、王様で挑め（兵が突っ込むと返り討ち）',until:performance.now()+5000};
+    sfx('challenge');
+  }
+}
+function duelRound(b){
+  const L=b.a,gen=b.b;
+  if(rnd()<winP(L,gen))b.ws++;else b.ls++;
+  sfx('clash');
+  if(b.ls>=DUEL_WIN&&L.lives>0){L.lives--;b.ls--;b.ws++;say('王様がふんばった！ 残り '+L.lives);sfx('promo');}
+  if(b.ws>=DUEL_WIN)duelWon(gen,b.watched);
+  else if(b.ls>=DUEL_WIN){L.alive=false;occ[idx(L.x,L.y)]=null;gen.busy=false;state='over';stopMusic();sfx('over');}
+  else b.t=6;
+}
+// 一騎打ちに勝つと王様が成長し、周りの敵は逃げ出し、魔王が弱る。
+// 兵が待機して見守っていた（watched）なら、勝ちどきを上げて駆け寄り、全快して士気も上がる
+function duelWon(gen,watched){
+  const L=leader,now=performance.now();
+  gen.alive=false;gen.busy=false;occ[idx(gen.x,gen.y)]=null;L.busy=false;
+  fx.push({x:gen.x,y:gen.y,t:now,text:'討ち取った！'});
+  for(const e of units){
+    if(e.side!=='enemy'||!e.alive||e.busy||e.kind==='boss'||e.kind==='general'||Math.abs(e.x-gen.x)>10)continue;
+    e.alive=false;occ[idx(e.x,e.y)]=null;fx.push({x:e.x,y:e.y,t:now,text:'逃げろ！'});
+  }
+  L.wins++;L.max=Math.min(360,L.max+25);L.pow=L.max;
+  for(const e of units)if(e.kind==='boss'){e.pow-=BOSS_DOWN;e.max-=BOSS_DOWN;}
+  if(!watched){
+    banner={a:gen.name+'を討ち取った！',b:'敵は総崩れ、魔王も弱まった（兵を待たせて挑むと士気が上がる）',until:now+4000};
+    sfx('win');return;
+  }
+  for(const u of units)if(u.side==='ally'&&u.alive){u.pow=u.max;u.back=false;}
+  moraleT=tickN+MORALE_TICKS;cheerT=now+3200;
+  rally();
+  banner={a:gen.name+'を討ち取った！',b:'敵は総崩れ。兵は全快して士気が上がり、魔王も弱まった！',until:now+4000};
+  say('士気高揚！');sfx('cheer');
+}
+function tryStep(u,nx,ny,swap){
+  if(!walk(nx,ny))return false;
+  const o=occ[idx(nx,ny)];
+  if(!o){place(u,nx,ny);return true;}
+  if(o.busy||o.side==='neutral')return false;
+  if(o.side!==u.side){fight(u,o);return true;}
+  if(swap){
+    const x=u.x,y=u.y;
+    occ[idx(x,y)]=o;occ[idx(nx,ny)]=u;o.x=x;o.y=y;u.x=nx;u.y=ny;return true;
+  }
+  return false;
+}
+function stepField(u,f,opt){
+  let best=null,bd=f[idx(u.x,u.y)];
+  for(const[dx,dy]of DIRS){
+    const nx=u.x+dx,ny=u.y+dy;
+    if(!walk(nx,ny))continue;
+    const d=f[idx(nx,ny)];if(d>=bd)continue;
+    const o=occ[idx(nx,ny)];
+    if(o){
+      if(o.busy||o.side==='neutral')continue;
+      if(o.side!==u.side){if(!opt.attack||!opt.attack(o))continue;}
+      else if(!opt.swap||(o===leader&&u!==leader))continue;
+    }
+    bd=d;best=[nx,ny];
+  }
+  return best?tryStep(u,best[0],best[1],opt.swap):false;
+}
+function resolve(b){
+  const{a,b:d}=b;
+  let p=winP(a,d);
+  // 武将は兵では歯が立ちにくい（兵が勝つ確率は見た目の勝率の GEN_GUARD 倍）
+  if(d.kind==='general'&&a.side==='ally'&&a!==leader)p*=GEN_GUARD;
+  else if(a.kind==='general'&&d.side==='ally'&&d!==leader)p=1-(1-p)*GEN_GUARD;
+  let aw=rnd()<p;
+  // 王様のふんばり：負けるはずの勝負を、残り回数ぶんだけ勝ちに変える
+  if(leader.lives>0&&((a===leader&&!aw)||(d===leader&&aw))){leader.lives--;aw=(a===leader);say('王様がふんばった！ 残り '+leader.lives);sfx('promo');}
+  const w=aw?a:d,l=aw?d:a;
+  w.busy=false;l.busy=false;l.alive=false;occ[idx(l.x,l.y)]=null;
+  fx.push({x:l.x,y:l.y,t:performance.now(),ally:l.side==='ally'});
+  if(w.side==='ally'){
+    w.wins++;
+    if(w===leader){w.max=Math.min(330,w.max+15);w.pow=Math.min(w.max,w.pow+15);}
+    else if(!w.pro&&w.wins>=2){w.pro=true;w.max=w.pow=KINDS[w.kind].pro;say(KINDS[w.kind].name+'が昇格した！（全快）');sfx('promo');}
+    else w.pow=Math.max(Math.round(w.max*0.5),Math.round(w.pow*0.82)); // 勝っても傷つく（下がって休めば回復）
+    sfx('win');
+  }else{w.pow=w.kind==='general'?Math.min(w.max+30,w.pow+5):Math.max(10,Math.round(w.pow*0.85));sfx('lose');} // 武将は兵を倒すと勢いづく
+  if(l.kind==='general')say('兵が'+l.name+'を討ち取った！');
+  if(l===leader){state='over';stopMusic();sfx('over');}
+  else if(l.kind==='boss'){state='clear';stopMusic();sfx('clear');}
+}
+let held=null,queued=null,touchDir=null;
+function inputDir(){const d=touchDir||held||queued;queued=null;return d;}
+function setAuto(v){if(v&&holding())rally();auto=v;holdT=0;if(v)goal=null;syncButtons();}
+
+/* ---------- 号令：待機と集合ラッパ ---------- */
+let rallyT=0;
+const holding=()=>units.some(u=>u.side==='ally'&&u.alive&&u.hold);
+// 待機：いまの場所を陣地にして、王様についてこなくなる
+function orderHold(){
+  if(state!=='play')return;
+  if(auto)setAuto(false);
+  let n=0;
+  for(const u of units)if(u.side==='ally'&&u!==leader&&u.alive){u.hold={x:u.x,y:u.y};u.tgt=0;u.esc=null;u.hist=[];n++;}
+  rallyT=0;if(n){say('待て！ 兵 '+n+' はこの場を守れ');sfx('hold');}
+  syncButtons();
+}
+// 集合ラッパ：待機を解いて王様のもとへ戻す
+function rally(){
+  if(state!=='play')return;
+  for(const u of units)if(u.side==='ally'){u.hold=null;u.hist=[];}
+  rallyT=tickN+RALLY_TICKS;say('集合ラッパ！ 王様のもとへ');sfx('horn');
+  syncButtons();
+}
+// 待機中の兵：陣地の近く（2マス）に来た敵だけを迎え撃ち、終わったら持ち場に戻る
+function moveHolder(u){
+  if(u.busy)return;
+  let atk=null,bd=99;
+  if(!u.back)for(const e of units){
+    if(e.side!=='enemy'||!e.alive||e.busy||e.kind==='boss'||e.kind==='general'||(e.lord&&e.lord.alive))continue; // 武将と見守る手勢には手を出さない
+    const da=Math.abs(e.x-u.hold.x)+Math.abs(e.y-u.hold.y),d=Math.abs(e.x-u.x)+Math.abs(e.y-u.y);
+    if(da<=2&&d<bd&&winP(u,e)>=0.35){bd=d;atk=e;}
+  }
+  const tx=atk?atk.x:u.hold.x,ty=atk?atk.y:u.hold.y;
+  if(u.x===tx&&u.y===ty){u.stuck=0;return;}
+  const f=bfs(tx,ty,Math.min(u.x,tx)-10,Math.max(u.x,tx)+10);
+  const ok=stepField(u,f,{swap:u.stuck>5,attack:o=>o===atk});
+  u.stuck=ok?0:u.stuck+1;
+}
+
+function moveLeader(){
+  const L=leader;if(L.busy){queued=null;return;}
+  const d=inputDir();
+  if(d){goal=null;if(auto){setAuto(false);say('オート進軍 解除');}tryStep(L,L.x+d[0],L.y+d[1],true);return;}
+  if(goal){
+    const o=occ[idx(goal.x,goal.y)];
+    if(goal.enemy&&(!goal.enemy.alive)){goal=null;return;}
+    if(L.x===goal.x&&L.y===goal.y){goal=null;return;}
+    const f=bfs(goal.x,goal.y,Math.min(L.x,goal.x)-12,Math.max(L.x,goal.x)+12);
+    if(!stepField(L,f,{swap:true,attack:e=>e===goal.enemy})){
+      if(++goal.wait>12)goal=null;
+    }else goal.wait=0;
+    return;
+  }
+  if(auto){
+    if(advField[idx(L.x,L.y)]<=5){setAuto(false);say('城は目の前！ ここからは自分の手で');return;}
+    // 仲間を置き去りにしない：敵が近い／仲間が戦闘中／仲間が遅れているときは待つ
+    let near=false,far=0,n=0,fighting=false,cap=null,cd=99;
+    for(const u of units){
+      if(!u.alive)continue;
+      const dist=Math.abs(u.x-L.x)+Math.abs(u.y-L.y);
+      if(u.side==='enemy'&&Math.abs(u.x-L.x)<=4&&Math.abs(u.y-L.y)<=4)near=true;
+      if(u.side==='ally'&&u!==L&&!u.hold){n++;if(dist>8)far++;if(u.busy)fighting=true;}
+      if(u.side==='neutral'&&u.x>=L.x-4&&dist<=16&&dist<cd){cd=dist;cap=u;}
+    }
+    const wait=near||fighting||far>n*0.25;
+    if(wait){if(holdT<150){holdT++;return;}holdT=140;}else holdT=0;
+    // 捕虜が近くにいれば、先に助けに行く
+    if(cap){
+      const f=bfs(cap.x,cap.y,Math.min(L.x,cap.x)-10,Math.max(L.x,cap.x)+10);
+      if(autoStep(f))return;
+    }
+    autoStep(advField);
+  }
+}
+// オート中の王様は、前にいる兵を押しのけず「先に進め」と合図して待つ（前衛が王様の前を守れるように）
+function autoStep(f){
+  const L=leader;
+  if(stepField(L,f,{swap:false})){L.blockT=0;return true;}
+  const cur=f[idx(L.x,L.y)];let blocker=null;
+  for(const[dx,dy]of DIRS){
+    const nx=L.x+dx,ny=L.y+dy;
+    if(!walk(nx,ny)||f[idx(nx,ny)]>=cur)continue;
+    const o=occ[idx(nx,ny)];
+    if(o&&o.side==='ally'&&!o.busy){blocker=o;break;}
+  }
+  if(!blocker)return false;
+  if(++L.blockT>=4){L.blockT=0;return stepField(L,f,{swap:true});}
+  blocker.nudge=tickN;
+  return true;
+}
+function freeNear(x,y,taken){
+  x=Math.max(0,Math.min(MW-1,x));y=Math.max(0,Math.min(MH-1,y));
+  for(let r=0;r<=4;r++)for(let dx=-r;dx<=r;dx++)for(let dy=-r;dy<=r;dy++){
+    if(Math.max(Math.abs(dx),Math.abs(dy))!==r)continue;
+    const nx=x+dx,ny=y+dy;
+    if(!walk(nx,ny)||taken.has(idx(nx,ny)))continue;
+    if(nx===leader.x&&ny===leader.y)continue;
+    const o=occ[idx(nx,ny)];
+    if(o&&o.side!=='ally')continue;
+    return[nx,ny];
+  }
+  return[x,y];
+}
+function moveAllies(){
+  const L=leader;
+  const al=units.filter(u=>u.side==='ally'&&u!==L&&u.alive);
+  // 傷ついた兵（ちからが90%以下）は王様の後ろへ下がり、治りきるまで前に出ない
+  for(const u of al){if(u.pow<=u.max*0.9)u.back=true;else if(u.pow>=u.max)u.back=false;}
+  al.sort((a,b)=>(!!b.back-!!a.back)||b.pow-a.pow||a.id-b.id);
+  const REAR=[[-1,0],[-1,-1],[-1,1],[-2,0],[-2,-1],[-2,1],[-1,-2],[-1,2],[-3,0],[-2,-2],[-2,2],[-3,-1],[-3,1]];
+  let ri=0,fi=0;
+  const slots=FORMS[formation].slots,taken=new Set();
+  for(const u of al)if(u.hold)taken.add(idx(u.hold.x,u.hold.y));
+  const rallying=tickN<rallyT;
+  const ens=units.filter(u=>u.side==='enemy'&&u.alive&&Math.abs(u.x-L.x)+Math.abs(u.y-L.y)<=7);
+  al.forEach(u=>{
+    if(u.hold){moveHolder(u);return;}
+    const s=u.back?REAR[ri++%REAR.length]:slots[fi++%slots.length];
+    let[tx,ty]=freeNear(L.x+s[0],L.y+s[1],taken);
+    taken.add(idx(tx,ty));
+    if(u.busy)return;
+    let atk=null,bd=99;
+    for(const e of ens){
+      if(u.back)break; // 下がっている兵は自分から戦いに行かない
+      if(!e.alive||e.busy)continue;
+      const d=Math.abs(e.x-u.x)+Math.abs(e.y-u.y);
+      const dl=Math.abs(e.x-L.x)+Math.abs(e.y-L.y);
+      // 王様のそばに来た敵は、勝ち目が薄くても体を張って止める（ただし勝率2割未満は避ける）
+      const guard=dl<=3&&d<=7&&winP(u,e)>=0.2;
+      // 魔王は、護衛のエリートがいなくなったら仲間も総出で挑む
+      const assault=e.kind==='boss'&&!ens.some(x=>x.kind==='elite')&&d<=14;
+      // まもり陣形では持ち場を離れない：自分のすぐ近く（2マス）に来た敵だけを相手にする
+      const normal=!rallying&&d<=(formation===3?2:4)&&winP(u,e)>=0.5;
+      if(!(guard||assault||normal))continue;
+      if(u.ban&&u.ban.id===e.id&&tickN<u.ban.until)continue; // 往復の原因になった敵は、しばらく狙わない
+      // 狙う相手を毎tick切り替えると行ったり来たりするので、今の標的を少し優先する
+      const score=(guard?dl:d+8)-(u.tgt===e.id?2:0);
+      if(score<bd){bd=score;atk=e;}
+    }
+    u.tgt=atk?atk.id:0;
+    // 行ったり来たり検知：直近8回の位置が2か所だけを往復していたら、標的を外し、10tickだけ別の持ち場へ向かう（兵同士の入れ替えも許可）
+    {
+      const h=(u.hist||(u.hist=[]));h.push(u.x+','+u.y);if(h.length>8)h.shift();
+      if(!(u.esc&&tickN<u.esc.until)&&h.length===8&&(atk||!(u.x===tx&&u.y===ty))){
+        let ch=0;for(let k=1;k<8;k++)if(h[k]!==h[k-1])ch++;
+        if(new Set(h).size<=2&&ch>=4){
+          if(atk){u.ban={id:atk.id,until:tickN+14};atk=null;u.tgt=0;}
+          u.esc={dx:((rnd()*5)|0)-2,dy:((rnd()*5)|0)-2,until:tickN+10};u.hist=[];window.__osc=(window.__osc||0)+1;
+        }
+      }
+    }
+    if(u.nudge===tickN&&!atk&&!u.back){const[nx,ny]=freeNear(tx+1,ty,taken);tx=nx;ty=ny;}
+    if(atk){tx=atk.x;ty=atk.y;}
+    else if(!u.back&&u.esc&&tickN<u.esc.until)[tx,ty]=freeNear(L.x+u.esc.dx,L.y+u.esc.dy,taken);
+    if(u.x===tx&&u.y===ty){u.stuck=0;return;}
+    const f=bfs(tx,ty,Math.min(u.x,tx)-10,Math.max(u.x,tx)+10);
+    const ok=stepField(u,f,{swap:u.stuck>(rallying?1:5)||!!(u.esc&&tickN<u.esc.until),attack:o=>!u.back&&(o===atk||winP(u,o)>=0.5)});
+    u.stuck=ok?0:u.stuck+1;
+  });
+}
+function moveEnemies(){
+  const L=leader,f=bfs(L.x,L.y,L.x-12,L.x+12);
+  for(const e of units){
+    if(e.side!=='enemy'||!e.alive||e.busy||e.kind==='boss')continue;
+    // 武将は持ち場を守る。兵が待機していれば、一騎打ちに進み出る。狙うのは王様だけ
+    if(e.kind==='general'){
+      const d=f[idx(e.x,e.y)];
+      if(tickN%4===0&&(d<=1||(d<=6&&holding())))stepField(e,f,{swap:false,attack:o=>o===L});
+      continue;
+    }
+    // 手勢は、兵が待機している間と一騎打ちの間は見守る
+    if(e.lord&&e.lord.alive&&(holding()||dueling()))continue;
+    if(e.kind==='heavy'&&tickN%4)continue;
+    if(f[idx(e.x,e.y)]>9)continue;
+    stepField(e,f,{swap:false,attack:()=>true});
+  }
+}
+function recruit(){
+  for(const n of units){
+    if(n.side!=='neutral')continue;
+    let hit=false;
+    for(let dx=-1;dx<=1&&!hit;dx++)for(let dy=-1;dy<=1;dy++){
+      const o=inb(n.x+dx,n.y+dy)&&occ[idx(n.x+dx,n.y+dy)];
+      if(o&&o.side==='ally'){hit=true;break;}
+    }
+    if(hit){n.side='ally';say(KINDS[n.kind].name+'が仲間に加わった！');sfx('join');}
+  }
+}
+// 回復：戦っていない兵は少しずつ傷が癒える。王様は戦わずに休むと「ふんばり」が戻る
+function heal(){
+  for(const u of units){
+    if(u.side!=='ally'||u.busy||u.pow>=u.max||u===leader)continue;
+    if(tickN%5===0)u.pow=Math.min(u.max,u.pow+Math.max(2,Math.round(u.max*0.06)));
+  }
+  if(leader.busy)leader.restT=0;
+  else if(leader.lives<LIVES&&++leader.restT>=80){leader.lives++;leader.restT=0;say('王様のふんばりが回復した！');sfx('join');}
+}
+function tick(){
+  tickN++;
+  for(const u of units){u.ox=u.x;u.oy=u.y;}
+  for(const b of battles)if(--b.t<=0)(b.duel?duelRound:resolve)(b);
+  battles=battles.filter(b=>b.t>0);
+  if(state==='play'){
+    heal();checkGenerals();spawnCaptives();moveLeader();recruit();moveAllies();
+    if(tickN%2===0)moveEnemies();
+    recruit();
+  }
+  units=units.filter(u=>u.alive);
+}
+
+/* ---------- drawing ---------- */
+const BODY={leader:'#d8343a',pawn:'#4a8fe0',knight:'#2c5fb8',grunt:'#8a58ad',soldier:'#a03a78',heavy:'#6b3030',elite:'#40306a',boss:'#1c1c24',general:'#9a1c1c'};
+function drawTile(t,x,y,tx,ty){
+  g.fillStyle=(tx+ty)&1?'#6cbd58':'#64b551';g.fillRect(x,y,T,T);
+  if(t===TREE){
+    g.fillStyle='#7a5230';g.fillRect(x+17,y+24,6,13);
+    g.fillStyle='#2f7d32';g.beginPath();g.arc(x+20,y+17,14,0,7);g.fill();
+    g.fillStyle='#3f9a42';g.beginPath();g.arc(x+16,y+13,7,0,7);g.fill();
+  }else if(t===ROCK){
+    g.fillStyle='#7d8590';g.beginPath();g.moveTo(x+4,y+34);g.lineTo(x+8,y+12);g.lineTo(x+20,y+5);g.lineTo(x+33,y+13);g.lineTo(x+36,y+34);g.closePath();g.fill();
+    g.fillStyle='#a3abb5';g.beginPath();g.moveTo(x+10,y+14);g.lineTo(x+20,y+8);g.lineTo(x+24,y+16);g.lineTo(x+13,y+20);g.closePath();g.fill();
+  }else if(t===WALL){
+    g.fillStyle='#5a5f6e';g.fillRect(x,y,T,T);
+    g.strokeStyle='#3c404c';g.lineWidth=1;
+    for(let r=0;r<4;r++){g.strokeRect(x+(r&1?-10:0)+.5,y+r*10+.5,20,10);g.strokeRect(x+(r&1?10:20)+.5,y+r*10+.5,20,10);}
+  }
+}
+function drawUnit(u,x,y,now){
+  const k=u.kind,enemy=u.side==='enemy',neutral=u.side==='neutral';
+  let c=x+T/2;if(u.busy)c+=Math.sin(now/28+u.id)*3;
+  const big=k==='boss'?1.25:k==='general'?1.3:k==='heavy'?1.12:1;
+  if(u.side==='ally'&&now<cheerT)y-=Math.abs(Math.sin(now/110+u.id))*9; // 勝ちどき
+  if(k==='general'){ // 背中の旗印
+    g.fillStyle='#ddd';g.fillRect(c+13,y-6,2,36);g.fillStyle='#c62020';g.fillRect(c+15,y-6,14,18);
+    g.fillStyle='#ffd23e';g.font='bold 11px sans-serif';g.textAlign='center';g.fillText('将',c+22,y+7);
+  }
+  g.fillStyle='rgba(0,0,0,.25)';g.beginPath();g.ellipse(c,y+T-4,12*big,4,0,0,7);g.fill();
+  const bw=20*big,bh=17*big,by=y+T-6-bh;
+  g.fillStyle=neutral?'#8d939c':BODY[k];
+  g.beginPath();g.roundRect(c-bw/2,by,bw,bh,5);g.fill();
+  const hy=by-5*big,hr=8*big;
+  g.fillStyle=enemy?(k==='boss'?'#b33':'#9bcf6a'):'#f3caa0';
+  g.beginPath();g.arc(c,hy,hr,0,7);g.fill();
+  g.fillStyle=k==='boss'?'#ff0':'#222';
+  g.fillRect(c-4*big,hy-1,2,3);g.fillRect(c+2*big,hy-1,2,3);
+  if(enemy){
+    g.fillStyle=k==='general'?'#ffd23e':k==='elite'||k==='boss'?'#e8d9a0':'#ddd';
+    g.beginPath();g.moveTo(c-hr,hy-3);g.lineTo(c-hr-3,hy-hr-5);g.lineTo(c-hr+5,hy-hr+2);g.fill();
+    g.beginPath();g.moveTo(c+hr,hy-3);g.lineTo(c+hr+3,hy-hr-5);g.lineTo(c+hr-5,hy-hr+2);g.fill();
+    if(k==='soldier'||k==='elite'){g.strokeStyle='#ccc';g.lineWidth=2;g.beginPath();g.moveTo(c-bw/2-3,by+bh);g.lineTo(c-bw/2-3,by-8);g.stroke();}
+    if(k==='heavy'){g.fillStyle='#999';g.fillRect(c-bw/2-5,by+2,6,12);}
+  }else{
+    if(k==='leader'){
+      g.fillStyle='#ffd23e';g.beginPath();g.moveTo(c-8,hy-6);g.lineTo(c-8,hy-14);g.lineTo(c-4,hy-9);g.lineTo(c,hy-15);g.lineTo(c+4,hy-9);g.lineTo(c+8,hy-14);g.lineTo(c+8,hy-6);g.closePath();g.fill();
+    }else if(k==='knight'){
+      g.fillStyle=neutral?'#aaa':'#cfd6e0';g.beginPath();g.arc(c,hy-1,hr+1,Math.PI,0);g.fill();
+      g.strokeStyle='#ddd';g.lineWidth=2;g.beginPath();g.moveTo(c+bw/2+3,by+bh);g.lineTo(c+bw/2+3,by-12);g.stroke();
+    }else{
+      g.fillStyle=neutral?'#777':'#335f9e';g.beginPath();g.arc(c,hy-2,hr,Math.PI,0);g.fill();
+    }
+    if(u.back){g.fillStyle='#ffcf6b';g.font='bold 11px sans-serif';g.textAlign='center';g.fillText('退',c+13,hy-6);}
+    if(u.hold&&!neutral){g.fillStyle='#1f4fa8';g.fillRect(c-20,hy-15,13,13);g.fillStyle='#fff';g.font='bold 10px sans-serif';g.textAlign='center';g.fillText('待',c-13.5,hy-5);}
+    if(u.pro){g.fillStyle='#ffd23e';g.fillRect(c-bw/2,by+bh-4,bw,3);g.beginPath();g.arc(c,by+6,3,0,7);g.fill();}
+    if(neutral){g.strokeStyle='#5a4a2a';g.lineWidth=2;g.beginPath();g.moveTo(c-bw/2,by+5);g.lineTo(c+bw/2,by+5);g.moveTo(c-bw/2,by+11);g.lineTo(c+bw/2,by+11);g.stroke();
+      if(((now/400)|0)&1){g.fillStyle='#fff';g.font='bold 12px sans-serif';g.textAlign='center';g.fillText('!',c,hy-12);}}
+  }
+  if(!neutral){
+    g.font='bold 10px sans-serif';g.textAlign='center';
+    const buff=eff(u)!==u.pow,label=buff?eff(u)+'▲':String(u.pow);
+    g.lineWidth=3;g.strokeStyle='rgba(0,0,0,.65)';g.strokeText(label,c,y+T-1);
+    g.fillStyle=enemy?'#ffb0b0':buff?'#8ff3ff':(u.pow<u.max?'#ffcf6b':'#fff');g.fillText(label,c,y+T-1);
+  }
+}
+function star(x,y,r,now){
+  g.fillStyle=((now/60)|0)&1?'#fff36b':'#ff8a2a';g.beginPath();
+  for(let i=0;i<14;i++){const a=i*Math.PI/7+now/200,rr=i&1?r*0.45:r;g.lineTo(x+Math.cos(a)*rr,y+Math.sin(a)*rr);}
+  g.closePath();g.fill();
+}
+function draw(now){
+  g.setTransform(1,0,0,1,0,0);
+  g.fillStyle='#14171f';g.fillRect(0,0,800,480);
+  if(state==='title'){
+    g.textAlign='center';
+    g.fillStyle='#ffd23e';g.font='bold 54px sans-serif';g.fillText('とつげき行進曲',400,170);
+    g.fillStyle='#ddd';g.font='18px sans-serif';
+    g.fillText('王様と兵をひきいて、右の果ての城をめざす進軍ゲーム',400,225);
+    g.fillText('兵は陣形を保って自動でついてくる。陣形を選んで、体当たりで蹴散らせ！',400,255);
+    if(((now/500)|0)&1){g.fillStyle='#fff';g.font='bold 22px sans-serif';g.fillText('クリック または Enter でスタート',400,340);}
+    return;
+  }
+  const a=Math.min(1,(now-lastTick)/TICK);
+  const ip=u=>[u.ox+(u.x-u.ox)*a,u.oy+(u.y-u.oy)*a];
+  const camX=Math.max(0,Math.min((MW-VW)*T,(ip(leader)[0]-7)*T));
+  const x0=Math.floor(camX/T);
+  g.save();g.beginPath();g.rect(0,HUD,800,440);g.clip();g.translate(-camX,HUD);
+  for(let tx=x0;tx<=x0+VW&&tx<MW;tx++)for(let ty=0;ty<MH;ty++)drawTile(map[idx(tx,ty)],tx*T,ty*T,tx,ty);
+  if(goal){g.strokeStyle='#fff';g.lineWidth=2;g.setLineDash([5,4]);g.strokeRect(goal.x*T+4,goal.y*T+4,T-8,T-8);g.setLineDash([]);}
+  { // 鼓舞オーラの範囲
+    const[lx,ly]=ip(leader);
+    g.beginPath();g.arc(lx*T+T/2,ly*T+T/2,(Math.sqrt(AURA_R2)+0.25)*T+Math.sin(now/300)*3,0,7);
+    g.fillStyle='rgba(255,220,90,.13)';g.fill();
+    g.strokeStyle='rgba(255,230,120,.7)';g.lineWidth=2;g.setLineDash([8,6]);g.stroke();g.setLineDash([]);
+  }
+  const vis=units.filter(u=>u.x>=x0-1&&u.x<=x0+VW+1).sort((p,q)=>p.y-q.y);
+  for(const u of vis){const[px,py]=ip(u);drawUnit(u,px*T,py*T,now);}
+  for(const u of vis)if(u.kind==='general'&&u.alive&&!u.busy){ // 武将の名前と、一騎打ちの勝ち目
+    const[px,py]=ip(u),s=u.name+'　勝ち目 '+Math.round(duelP(u)*100)+'%';
+    g.font='bold 12px sans-serif';g.textAlign='center';g.lineWidth=3;g.strokeStyle='rgba(0,0,0,.75)';
+    g.strokeText(s,px*T+20,py*T-9);g.fillStyle='#ffe08a';g.fillText(s,px*T+20,py*T-9);
+  }
+  for(const b of battles)star((b.a.x+b.b.x)/2*T+20,(b.a.y+b.b.y)/2*T+18,15,now);
+  fx=fx.filter(f=>now-f.t<600);
+  for(const f of fx){const p=(now-f.t)/600;g.globalAlpha=1-p;g.fillStyle=f.ally?'#9cf':'#fff';g.font='bold 20px sans-serif';g.textAlign='center';g.fillText(f.text||(f.ally?'やられた…':'撃破！'),f.x*T+20,f.y*T+14-p*20);g.globalAlpha=1;}
+  g.restore();
+  // 一騎打ち・名乗り・勝ちどきの表示
+  const duel=battles.find(b=>b.duel);
+  const panel=()=>{g.fillStyle='rgba(20,10,10,.85)';g.fillRect(100,HUD+10,600,76);g.strokeStyle='#ffd23e';g.lineWidth=2;g.strokeRect(100,HUD+10,600,76);g.textAlign='center';};
+  if(duel&&state==='play'){
+    const dots=n=>'●'.repeat(n)+'○'.repeat(DUEL_WIN-n);
+    panel();g.fillStyle='#ff9a7a';g.font='bold 22px sans-serif';g.fillText('一 騎 打 ち',400,HUD+38);
+    g.fillStyle='#fff';g.font='bold 18px sans-serif';g.fillText('王様 '+dots(duel.ws)+'　対　'+dots(duel.ls)+' '+duel.b.name,400,HUD+70);
+  }else if(banner&&now<banner.until){
+    panel();g.fillStyle='#ffd23e';g.font='bold 22px sans-serif';g.fillText(banner.a,400,HUD+40);
+    g.fillStyle='#fff';g.font='16px sans-serif';g.fillText(banner.b,400,HUD+70);
+  }
+  if(now<cheerT){
+    const s=1+Math.abs(Math.sin(now/130))*0.15;
+    g.save();g.translate(400,270);g.scale(s,s);g.textAlign='center';g.font='bold 56px sans-serif';
+    g.lineWidth=8;g.strokeStyle='#7a1c1c';g.strokeText('エイ エイ オー！',0,0);g.fillStyle='#ffe35a';g.fillText('エイ エイ オー！',0,0);g.restore();
+  }
+  if(tickN<moraleT){
+    g.fillStyle='rgba(0,0,0,.55)';g.fillRect(8,452,190,22);g.fillStyle='#ff9a3e';g.fillRect(70,459,120*(moraleT-tickN)/MORALE_TICKS,8);
+    g.fillStyle='#ffe35a';g.font='bold 13px sans-serif';g.textAlign='left';g.fillText('士気高揚',13,468);
+  }
+  // HUD
+  g.fillStyle='#232838';g.fillRect(0,0,800,HUD);
+  const n=units.filter(u=>u.side==='ally').length-1;
+  g.textAlign='left';g.fillStyle='#fff';g.font='bold 15px sans-serif';
+  g.fillText('城まで '+advField[idx(leader.x,leader.y)]*5+'m',10,17);
+  const kn=units.filter(u=>u.side==='ally'&&u.kind==='knight').length;
+  g.fillText('兵 '+n+'（騎'+kn+'）',140,17);g.fillText('王のちから '+leader.pow,238,17);
+  g.fillStyle='#ff6b81';g.fillText('♥'.repeat(Math.max(0,leader.lives))+'♡'.repeat(Math.max(0,LIVES-leader.lives)),362,17);
+  g.fillStyle='#fff';g.fillText('陣形:'+FORMS[formation].name,392,17);
+  if(auto){g.fillStyle='#ffd23e';g.fillText('AUTO',496,17);}
+  else{const w=units.filter(u=>u.side==='ally'&&u.hold).length;if(w){g.fillStyle='#8fb8ff';g.fillText('待機 '+w,496,17);}}
+  g.fillStyle='#3a425a';g.fillRect(10,26,780,6);
+  g.fillStyle='#ffd23e';g.fillRect(10,26,780*leader.x/(MW-1),6);
+  g.fillStyle='#e55';g.fillRect(784,23,6,12);
+  if(now<msgT){g.textAlign='right';g.fillStyle='#9fe6a0';g.font='bold 15px sans-serif';g.fillText(msg,790,17);}
+  if(state==='over'||state==='clear'){
+    g.fillStyle='rgba(0,0,0,.6)';g.fillRect(0,HUD,800,440);g.textAlign='center';
+    g.fillStyle=state==='clear'?'#ffd23e':'#ff7b7b';g.font='bold 50px sans-serif';
+    g.fillText(state==='clear'?'城を落とした！ 大勝利！':'王様がやられた…',400,230);
+    g.fillStyle='#fff';g.font='20px sans-serif';g.fillText('クリック または Enter でもう一度',400,290);
+  }
+}
+function loop(now){
+  if(state!=='title'){
+    if(now-lastTick>1000)lastTick=now-TICK;
+    while(now-lastTick>=TICK){lastTick+=TICK;tick();}
+  }
+  draw(now);requestAnimationFrame(loop);
+}
+
+/* ---------- audio ---------- */
+// 同じフォルダに bgm.mp3 を置くとそれを再生。無ければ内蔵のオリジナル行進曲をシンセで鳴らす。
+let AC=null,musicOn=true,useFile=false,synthTimer=null,nextT=0,beatPos=0,noiseBuf=null,master=null;
+const bgm=new Audio();bgm.loop=true;bgm.volume=0.6;
+const BPM=126,HB=60/BPM/2;
+const MELODY=[[67,.5],[67,.5],[72,1],[72,.5],[74,.5],[76,1], [76,.5],[74,.5],[72,1],[74,1],[67,1],
+ [69,.5],[69,.5],[74,1],[74,.5],[76,.5],[77,1], [76,.5],[74,.5],[76,1],[74,2],
+ [67,.5],[67,.5],[72,1],[76,.5],[76,.5],[79,1], [81,1],[79,.5],[76,.5],[77,1],[74,1],
+ [76,.5],[77,.5],[79,1],[74,.5],[76,.5],[77,1], [76,1],[74,1],[72,2]];
+const BASS=[48,48,50,43,48,53,43,48];
+const melAt={};{let b=0;for(const[m,d]of MELODY){melAt[b*2]=[m,d];b+=d;}}
+const hz=m=>440*Math.pow(2,(m-69)/12);
+function initAudio(){
+  if(!AC){
+    AC=new(window.AudioContext||window.webkitAudioContext)();
+    master=AC.createGain();master.gain.value=0.5;master.connect(AC.destination);
+    noiseBuf=AC.createBuffer(1,AC.sampleRate*0.3,AC.sampleRate);
+    const d=noiseBuf.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1;
+  }
+  if(AC.state==='suspended')AC.resume();
+}
+function tone(f,t,dur,type,vol,f2){
+  const o=AC.createOscillator(),v=AC.createGain();o.type=type;o.frequency.setValueAtTime(f,t);
+  if(f2)o.frequency.exponentialRampToValueAtTime(f2,t+dur);
+  v.gain.setValueAtTime(vol,t);v.gain.exponentialRampToValueAtTime(0.001,t+dur);
+  o.connect(v);v.connect(master);o.start(t);o.stop(t+dur+0.02);
+}
+function noise(t,dur,vol){
+  const s=AC.createBufferSource(),v=AC.createGain();s.buffer=noiseBuf;
+  v.gain.setValueAtTime(vol,t);v.gain.exponentialRampToValueAtTime(0.001,t+dur);
+  s.connect(v);v.connect(master);s.start(t);s.stop(t+dur);
+}
+function sched(){
+  while(nextT<AC.currentTime+0.25){
+    const m=melAt[beatPos];
+    if(m)tone(hz(m[0]),nextT,m[1]*HB*2*0.92,'square',0.11);
+    if(beatPos%2===0){
+      const beat=beatPos/2,root=BASS[(beat/4)|0];
+      tone(hz(beat%2?root+7:root),nextT,HB*1.6,'triangle',0.28);
+      if(beat%2)noise(nextT,0.09,0.16);
+    }else if(beatPos%4===3)noise(nextT,0.04,0.07);
+    beatPos=(beatPos+1)%64;nextT+=HB;
+  }
+}
+function startSynth(){if(synthTimer||!AC)return;nextT=AC.currentTime+0.05;beatPos=0;synthTimer=setInterval(sched,80);}
+function startMusic(){
+  if(!musicOn)return;initAudio();
+  if(!bgm.src)bgm.src='bgm.mp3';
+  bgm.currentTime=0;
+  bgm.play().then(()=>{useFile=true;if(document.hidden||!musicOn)bgm.pause();}).catch(()=>{useFile=false;if(musicOn&&state==='play'&&!document.hidden)startSynth();});
+}
+function stopMusic(){bgm.pause();if(synthTimer){clearInterval(synthTimer);synthTimer=null;}}
+function sfx(k){
+  if(!AC||!musicOn)return;const t=AC.currentTime; // 音オフのときは効果音も鳴らさない
+  if(k==='clash'){noise(t,0.12,0.25);tone(220,t,0.12,'square',0.12,90);}
+  else if(k==='win'){tone(660,t,0.08,'square',0.12);tone(990,t+0.08,0.12,'square',0.12);}
+  else if(k==='lose'){tone(300,t,0.3,'sawtooth',0.14,80);}
+  else if(k==='join'){[523,659,784].forEach((f,i)=>tone(f,t+i*0.07,0.1,'triangle',0.3));}
+  else if(k==='promo'){[523,659,784,1047].forEach((f,i)=>tone(f,t+0.1+i*0.09,0.14,'square',0.12));}
+  else if(k==='hold'){tone(392,t,0.1,'square',0.12);tone(262,t+0.11,0.18,'square',0.12);}
+  else if(k==='horn'){[[392,0,.09],[523,.1,.09],[659,.2,.09],[784,.3,.28],[659,.6,.09],[784,.7,.4]].forEach(([f,at,d])=>{tone(f,t+at,d,'sawtooth',0.13);tone(f/2,t+at,d,'square',0.06);});}
+  else if(k==='challenge'){[0,0.22,0.44,0.56].forEach(at=>{tone(110,t+at,0.2,'triangle',0.55,55);noise(t+at,0.08,0.18);});}
+  else if(k==='cheer'){[[523,.9],[523,1.15],[784,1.4]].forEach(([f,at],i)=>{tone(f,t+at,i===2?0.6:0.18,'square',0.14);tone(f*1.26,t+at,i===2?0.6:0.18,'sawtooth',0.07);noise(t+at,0.15,0.2);});}
+  else if(k==='over'){[392,349,311,196].forEach((f,i)=>tone(f,t+i*0.28,0.3,'triangle',0.35));}
+  else if(k==='clear'){[523,523,523,659,784,1047].forEach((f,i)=>tone(f,t+i*0.16,i===5?0.7:0.14,'square',0.14));}
+}
+
+/* ---------- input ---------- */
+function start(){initAudio();newGame();startMusic();}
+function setFormation(i){formation=i;if(state==='play')say('陣形：'+FORMS[i].name);syncButtons();}
+function toggleMusic(){
+  musicOn=!musicOn;
+  if(master)master.gain.value=musicOn?0.5:0; // 鳴っている途中の効果音もすぐ消す
+  if(!musicOn)stopMusic();else if(state==='play')startMusic();
+  syncButtons();
+}
+function syncButtons(){
+  document.querySelectorAll('.fbtn').forEach(b=>b.classList.toggle('on',+b.dataset.f===formation));
+  document.getElementById('autoBtn').classList.toggle('on',auto);
+  document.getElementById('musicBtn').classList.toggle('on',musicOn);
+  document.getElementById('holdBtn').classList.toggle('on',!!units&&holding());
+}
+const KEYDIR={ArrowUp:[0,-1],ArrowDown:[0,1],ArrowLeft:[-1,0],ArrowRight:[1,0],w:[0,-1],s:[0,1],a:[-1,0],d:[1,0]};
+const down=[];
+addEventListener('keydown',e=>{
+  const k=e.key.length===1?e.key.toLowerCase():e.key;
+  if(KEYDIR[k]){e.preventDefault();if(!down.includes(k))down.push(k);held=KEYDIR[k];queued=KEYDIR[k];return;}
+  if(k===' '){e.preventDefault();if(state==='play'){setAuto(!auto);say(auto?'オート進軍 開始':'オート進軍 解除');}return;}
+  if(k==='Enter'){if(state!=='play')start();return;}
+  if(k>='1'&&k<='4')setFormation(+k-1);
+  if(k==='m')toggleMusic();
+  if(k==='q'&&!e.repeat)orderHold();
+  if(k==='e'&&!e.repeat)rally();
+});
+addEventListener('keyup',e=>{
+  const k=e.key.length===1?e.key.toLowerCase():e.key;
+  const i=down.indexOf(k);if(i>=0)down.splice(i,1);
+  held=down.length?KEYDIR[down[down.length-1]]:null;
+});
+addEventListener('blur',()=>{down.length=0;held=null;touchDir=null;});
+cv.addEventListener('pointerdown',e=>{
+  if(state!=='play'){start();return;}
+  const r=cv.getBoundingClientRect();
+  const px=(e.clientX-r.left)*800/r.width,py=(e.clientY-r.top)*480/r.height;
+  if(py<HUD)return;
+  const camX=Math.max(0,Math.min((MW-VW)*T,(leader.x-7)*T));
+  const tx=Math.floor((px+camX)/T),ty=Math.floor((py-HUD)/T);
+  if(!walk(tx,ty))return;
+  const o=occ[idx(tx,ty)];
+  if(auto)setAuto(false);
+  goal={x:tx,y:ty,enemy:o&&o.side==='enemy'?o:null,wait:0};
+});
+document.querySelectorAll('.fbtn').forEach(b=>b.addEventListener('click',()=>setFormation(+b.dataset.f)));
+document.getElementById('autoBtn').addEventListener('click',()=>{if(state==='play'){setAuto(!auto);say(auto?'オート進軍 開始':'オート進軍 解除');}});
+document.getElementById('musicBtn').addEventListener('click',toggleMusic);
+document.getElementById('holdBtn').addEventListener('click',orderHold);
+document.getElementById('hornBtn').addEventListener('click',rally);
+document.querySelectorAll('#pad button').forEach(b=>{
+  const d=b.dataset.d.split(',').map(Number);
+  b.addEventListener('pointerdown',e=>{e.preventDefault();touchDir=d;queued=d;});
+  for(const ev of['pointerup','pointerleave','pointercancel'])b.addEventListener(ev,()=>{if(touchDir===d)touchDir=null;});
+});
+// 長押しメニュー・文字選択・ドラッグを無効化（スマホ対策）
+for(const ev of['contextmenu','selectstart','dragstart'])document.addEventListener(ev,e=>e.preventDefault());
+// 十字ボタンと画面の長押しを、ブラウザの標準動作より先に止める
+for(const el of[cv,document.getElementById('pad')])el.addEventListener('touchstart',e=>e.preventDefault(),{passive:false});
+// 画面を離れたら（ホームに戻る・別タブ・最小化・ページを閉じる）音を完全に止め、戻ったら再開する
+function silence(){stopMusic();if(AC&&AC.state==='running')AC.suspend();}
+document.addEventListener('visibilitychange',()=>{
+  if(document.hidden)silence();
+  else if(AC){AC.resume();if(state==='play')startMusic();}
+});
+addEventListener('pagehide',silence);
+syncButtons();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
