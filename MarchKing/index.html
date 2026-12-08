@@ -30,8 +30,9 @@
     <button class="fbtn" data-f="1">2 たて列</button>
     <button class="fbtn" data-f="2">3 やじり</button>
     <button class="fbtn" data-f="3">4 まもり</button>
+    <button id="startBtn">▶ スタート</button>
     <button id="autoBtn">オート進軍</button>
-    <button id="musicBtn">♪ 音楽</button>
+    <button id="musicBtn">♪ 音</button>
     <div id="pad">
       <span></span><button data-d="0,-1">▲</button><span></span>
       <button data-d="-1,0">◀</button><button data-d="0,1">▼</button><button data-d="1,0">▶</button>
@@ -40,7 +41,7 @@
   <p class="help">
     <kbd>矢印</kbd>/<kbd>WASD</kbd> 王様を動かす（兵は陣形を保って自動でついてくる）
     <kbd>クリック</kbd> その場所へ王様が自動で歩く（敵をクリックで王様が攻撃）<br>
-    <kbd>1</kbd>〜<kbd>4</kbd> 陣形切り替え　<kbd>Space</kbd> オート進軍　<kbd>M</kbd> 音楽 ON/OFF<br>
+    <kbd>1</kbd>〜<kbd>4</kbd> 陣形切り替え　<kbd>Space</kbd> オート進軍　<kbd>M</kbd> 音（音楽・効果音）ON/OFF<br>
     敵に体当たりで戦闘。勝敗は「ちから」の差で決まる確率勝負。2勝した兵は昇格して全快。傷ついた兵（退マーク）は王様の後ろに下がって回復する。灰色の捕虜に近づくと仲間になる。<br>
     オート中は捕虜を助けに寄り道し、仲間が戦っている間は待つ。兵は王様に迫る敵を迎え撃ち、魔王は護衛を倒せば兵も挑める（誰が倒してもクリア）。王様は♥の回数だけふんばれる。
   </p>
@@ -48,6 +49,10 @@
 <script>
 'use strict';
 const cv=document.getElementById('c'),g=cv.getContext('2d');
+// 古いSafari（iOS 15以前）には roundRect が無く、無いと描画が止まってゲームが始まらないので代わりを用意する
+if(!g.roundRect)CanvasRenderingContext2D.prototype.roundRect=function(x,y,w,h,r){
+  this.moveTo(x+r,y);this.arcTo(x+w,y,x+w,y+h,r);this.arcTo(x+w,y+h,x,y+h,r);this.arcTo(x,y+h,x,y,r);this.arcTo(x,y,x+w,y,r);this.closePath();
+};
 const LIVES=1; // 王様のふんばり回数（多いほど易しい）
 const T=40,VW=20,MW=220,MH=11,HUD=40,TICK=160;
 const GRASS=0,TREE=1,ROCK=2,WALL=3;
@@ -455,7 +460,7 @@ function draw(now){
     g.fillStyle='#ddd';g.font='18px sans-serif';
     g.fillText('王様と兵をひきいて、右の果ての城をめざす進軍ゲーム',400,225);
     g.fillText('兵は陣形を保って自動でついてくる。陣形を選んで、体当たりで蹴散らせ！',400,255);
-    if(((now/500)|0)&1){g.fillStyle='#fff';g.font='bold 22px sans-serif';g.fillText('クリック または Enter でスタート',400,340);}
+    if(((now/500)|0)&1){g.fillStyle='#fff';g.font='bold 22px sans-serif';g.fillText('タップ / クリック / Enter でスタート',400,340);}
     return;
   }
   const a=Math.min(1,(now-lastTick)/TICK);
@@ -548,11 +553,11 @@ function startMusic(){
   if(!musicOn)return;initAudio();
   if(!bgm.src)bgm.src='bgm.mp3';
   bgm.currentTime=0;
-  bgm.play().then(()=>{useFile=true;if(document.hidden)bgm.pause();}).catch(()=>{useFile=false;if(musicOn&&state==='play'&&!document.hidden)startSynth();});
+  bgm.play().then(()=>{useFile=true;if(document.hidden||!musicOn)bgm.pause();}).catch(()=>{useFile=false;if(musicOn&&state==='play'&&!document.hidden)startSynth();});
 }
 function stopMusic(){bgm.pause();if(synthTimer){clearInterval(synthTimer);synthTimer=null;}}
 function sfx(k){
-  if(!AC)return;const t=AC.currentTime;
+  if(!AC||!musicOn)return;const t=AC.currentTime; // 音オフのときは効果音も鳴らさない
   if(k==='clash'){noise(t,0.12,0.25);tone(220,t,0.12,'square',0.12,90);}
   else if(k==='win'){tone(660,t,0.08,'square',0.12);tone(990,t+0.08,0.12,'square',0.12);}
   else if(k==='lose'){tone(300,t,0.3,'sawtooth',0.14,80);}
@@ -563,10 +568,12 @@ function sfx(k){
 }
 
 /* ---------- input ---------- */
-function start(){initAudio();newGame();startMusic();}
+// 音まわりで何かあっても、ゲームの開始は止めない
+function start(){try{initAudio();}catch(e){}newGame();try{startMusic();}catch(e){}}
 function setFormation(i){formation=i;if(state==='play')say('陣形：'+FORMS[i].name);syncButtons();}
 function toggleMusic(){
   musicOn=!musicOn;
+  if(master)master.gain.value=musicOn?0.5:0; // 鳴っている途中の効果音もすぐ消す
   if(!musicOn)stopMusic();else if(state==='play')startMusic();
   syncButtons();
 }
@@ -622,6 +629,13 @@ document.addEventListener('visibilitychange',()=>{
   else if(AC){AC.resume();if(state==='play')startMusic();}
 });
 addEventListener('pagehide',silence);
+// スマホ対策：開始はタップ（pointerdown）に加え、タッチの終わり・クリック・スタートボタンでも受け付ける。
+// iPhoneは音の再開をタッチの終わり／クリックの中でしか許さないので、そこでも再開する
+const tryStart=()=>{if(state!=='play')start();};
+cv.addEventListener('click',tryStart);
+cv.addEventListener('touchend',tryStart);
+document.getElementById('startBtn').addEventListener('click',tryStart);
+for(const ev of['touchend','click'])document.addEventListener(ev,()=>{if(AC&&AC.state!=='running'&&!document.hidden)AC.resume();},{passive:true});
 syncButtons();
 requestAnimationFrame(loop);
 </script>
