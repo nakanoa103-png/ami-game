@@ -30,6 +30,7 @@
     <button class="fbtn" data-f="1">2 たて列</button>
     <button class="fbtn" data-f="2">3 やじり</button>
     <button class="fbtn" data-f="3">4 まもり</button>
+    <button id="startBtn">▶ スタート</button>
     <button id="autoBtn">オート進軍</button>
     <button id="musicBtn">♪ 音</button>
     <button id="holdBtn">Q 待機</button>
@@ -53,6 +54,10 @@
 <script>
 'use strict';
 const cv=document.getElementById('c'),g=cv.getContext('2d');
+// 古いSafari（iOS 15以前）には roundRect が無く、無いと描画が止まってゲームが始まらないので代わりを用意する
+if(!g.roundRect)CanvasRenderingContext2D.prototype.roundRect=function(x,y,w,h,r){
+  this.moveTo(x+r,y);this.arcTo(x+w,y,x+w,y+h,r);this.arcTo(x+w,y+h,x,y+h,r);this.arcTo(x,y+h,x,y,r);this.arcTo(x,y,x+w,y,r);this.closePath();
+};
 const LIVES=1; // 王様のふんばり回数（多いほど易しい）
 const T=40,VW=20,MW=220,MH=11,HUD=40,TICK=160;
 const GRASS=0,TREE=1,ROCK=2,WALL=3;
@@ -624,7 +629,7 @@ function draw(now){
     g.fillStyle='#ddd';g.font='18px sans-serif';
     g.fillText('王様と兵をひきいて、右の果ての城をめざす進軍ゲーム',400,225);
     g.fillText('兵は陣形を保って自動でついてくる。陣形を選んで、体当たりで蹴散らせ！',400,255);
-    if(((now/500)|0)&1){g.fillStyle='#fff';g.font='bold 22px sans-serif';g.fillText('クリック または Enter でスタート',400,340);}
+    if(((now/500)|0)&1){g.fillStyle='#fff';g.font='bold 22px sans-serif';g.fillText('タップ / クリック / Enter でスタート',400,340);}
     return;
   }
   const a=Math.min(1,(now-lastTick)/TICK);
@@ -769,7 +774,8 @@ function sfx(k){
 }
 
 /* ---------- input ---------- */
-function start(){initAudio();newGame();startMusic();}
+// 音まわりで何かあっても、ゲームの開始は止めない
+function start(){try{initAudio();}catch(e){}newGame();try{startMusic();}catch(e){}}
 function setFormation(i){formation=i;if(state==='play')say('陣形：'+FORMS[i].name);syncButtons();}
 function toggleMusic(){
   musicOn=!musicOn;
@@ -834,6 +840,13 @@ document.addEventListener('visibilitychange',()=>{
   else if(AC){AC.resume();if(state==='play')startMusic();}
 });
 addEventListener('pagehide',silence);
+// スマホ対策：開始はタップ（pointerdown）に加え、タッチの終わり・クリック・スタートボタンでも受け付ける。
+// iPhoneは音の再開をタッチの終わり／クリックの中でしか許さないので、そこでも再開する
+const tryStart=()=>{if(state!=='play')start();};
+cv.addEventListener('click',tryStart);
+cv.addEventListener('touchend',tryStart);
+document.getElementById('startBtn').addEventListener('click',tryStart);
+for(const ev of['touchend','click'])document.addEventListener(ev,()=>{if(AC&&AC.state!=='running'&&!document.hidden)AC.resume();},{passive:true});
 syncButtons();
 requestAnimationFrame(loop);
 </script>
