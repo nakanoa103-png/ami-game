@@ -1,0 +1,1151 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>3D Minesweeper</title>
+    <link rel="stylesheet" href="style.css">
+    <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+    <script type="importmap">
+    {
+        "imports": {
+            "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+            "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+        }
+    }
+    </script>
+</head>
+<body>
+    <header class="bar">
+        <h1>3D MINESWEEPER</h1>
+        <div class="controls">
+            <select id="level">
+                <option value="easy">初級 4×4×4 / 6個</option>
+                <option value="normal" selected>中級 6×6×6 / 25個</option>
+                <option value="hard">上級 8×8×8 / 60個</option>
+            </select>
+            <button id="restart">リスタート</button>
+            <button id="sound" title="効果音のON/OFF">🔊 音 ON</button>
+        </div>
+        <div class="stats">
+            <span title="残り地雷">💣 <b id="mines">0</b></span>
+            <span title="経過時間">⏱ <b id="time">0</b></span>
+            <span class="best">ベスト <b id="best">-</b></span>
+        </div>
+    </header>
+
+    <main id="stage">
+        <div id="flash"></div>
+        <div id="toast" class="toast"></div>
+        <div id="message" class="message hidden">
+            <span id="messageText"></span>
+            <button id="again">もう一度</button>
+        </div>
+    </main>
+
+    <footer class="bar tools">
+        <div class="slice">
+            <label for="axis">スライス</label>
+            <select id="axis">
+                <option value="-1">なし</option>
+                <option value="0">X (赤)</option>
+                <option value="1">Y (緑)</option>
+                <option value="2">Z (青)</option>
+            </select>
+            <input type="range" id="layer" min="0" max="5" value="0" disabled>
+            <span id="layerLabel">-</span>
+        </div>
+        <div class="view" title="向きを変える (矢印キーでも可)">
+            <span>向き</span>
+            <button data-rot="left" aria-label="左に回す">◀</button>
+            <button data-rot="up" aria-label="上から見る">▲</button>
+            <button data-rot="down" aria-label="下から見る">▼</button>
+            <button data-rot="right" aria-label="右に回す">▶</button>
+            <button id="resetView" aria-label="向きを戻す">⟲</button>
+        </div>
+        <button id="flagMode">🚩 旗モード: OFF</button>
+        <button id="hint">💡 ヒント 残り2</button>
+        <p class="help">左クリック: 開く / 右クリック: 🚩旗 → ？ → なし /数字をクリック: 周囲を一括オープン / ヒント: ボタンを押してから数字を選ぶと、周りの爆弾が1つ透けて見える /ドラッグ・矢印キー: 回転 / R: 向きを戻す / ホイール: ズーム / Q・E: スライス層の移動 ― スマホ: タップで開く・長押しで旗・ピンチでズーム</p>
+    </footer>
+
+    <!-- file:// で直接開けるよう、スクリプトはインラインのモジュールにしています -->
+    <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+    // ===== 設定 =====
+    const LEVELS = {
+        easy:   { n: 4, mines: 6,  hints: 1 },
+        normal: { n: 6, mines: 25, hints: 2 },
+        hard:   { n: 8, mines: 60, hints: 3 },
+    };
+    const NUM_COLORS = ['', '#4fa3ff', '#5ad35a', '#ff5c5c', '#c38bff', '#ffb347', '#3fe0d0', '#ff7ad9', '#e8e8e8'];
+    const HIGH_COLOR = '#ffe14d';
+    const AXIS_NAMES = ['X', 'Y', 'Z'];
+
+    const $ = id => document.getElementById(id);
+    const stage = $('stage');
+
+    // ===== Three.js の基本セットアップ =====
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    stage.appendChild(renderer.domElement);
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0d111a);
+
+    const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 200);
+    scene.add(camera);
+    scene.add(new THREE.AmbientLight(0xffffff, 0.9));
+    const headLight = new THREE.DirectionalLight(0xffffff, 1.6);
+    headLight.position.set(2, 3, 1);
+    camera.add(headLight); // カメラに付けて、どの向きからでも明るく見えるようにする
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.enablePan = false;
+    controls.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: null };
+    controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_ROTATE };
+
+    // ===== 共有ジオメトリとマテリアル =====
+    const boxGeo = new THREE.BoxGeometry(0.84, 0.84, 0.84);
+    const edgeGeo = new THREE.EdgesGeometry(boxGeo);
+    const edgeMat = new THREE.LineBasicMaterial({ color: 0x1a2030 });
+    const MAT = {
+        hidden:    new THREE.MeshLambertMaterial({ color: 0x7f8ea3 }),
+        hover:     new THREE.MeshLambertMaterial({ color: 0xc4d2e6, emissive: 0x1d2b3d }),
+        flag:      new THREE.MeshLambertMaterial({ color: 0xe0483e }),
+        flagHover: new THREE.MeshLambertMaterial({ color: 0xff7a70, emissive: 0x331111 }),
+        mine:      new THREE.MeshLambertMaterial({ color: 0x2b2b2b, emissive: 0x4a0000 }),
+        boom:      new THREE.MeshLambertMaterial({ color: 0xff3300, emissive: 0xaa2200 }),
+        wrong:     new THREE.MeshLambertMaterial({ color: 0xffa31a, emissive: 0x332000 }),
+        ghost:     new THREE.MeshBasicMaterial({ color: 0x7f8ea3, transparent: true, opacity: 0.05, depthWrite: false }),
+        ghostRed:  new THREE.MeshBasicMaterial({ color: 0xe0483e, transparent: true, opacity: 0.18, depthWrite: false }),
+        // ゲームオーバー時、地雷以外の未開封マスは薄くして中の爆弾を見えるようにする
+        lostGhost: new THREE.MeshBasicMaterial({ color: 0x7f8ea3, transparent: true, opacity: 0.1, depthWrite: false }),
+        // ヒントで透かした爆弾のマス
+        hint:      new THREE.MeshBasicMaterial({ color: 0xff6a3d, transparent: true, opacity: 0.3, depthWrite: false }),
+        // クリア時に旗(=爆弾)を金色に
+        gold:      new THREE.MeshStandardMaterial({ color: 0xffd34d, emissive: 0xb07800, metalness: 0.25, roughness: 0.35 }),
+    };
+
+    // ？マーク (ブロックの全面に貼る)
+    function questionTexture() {
+        const c = document.createElement('canvas');
+        c.width = c.height = 128;
+        const g = c.getContext('2d');
+        g.fillStyle = '#ffffff';
+        g.fillRect(0, 0, 128, 128);
+        g.font = 'bold 96px "Segoe UI", Arial, sans-serif';
+        g.textAlign = 'center';
+        g.textBaseline = 'middle';
+        g.lineJoin = 'round';
+        g.lineWidth = 10;
+        g.strokeStyle = '#3a2a00';
+        g.strokeText('?', 64, 70);
+        g.fillStyle = '#ffe14d';
+        g.fillText('?', 64, 70);
+        const tex = new THREE.CanvasTexture(c);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        return tex;
+    }
+    const qTex = questionTexture();
+    MAT.question = new THREE.MeshLambertMaterial({ color: 0x9aa4c4, map: qTex });
+    MAT.questionHover = new THREE.MeshLambertMaterial({ color: 0xc9d2ee, map: qTex, emissive: 0x1d2b3d });
+
+    // 爆弾マーク (絵文字に頼らず自前で描画)
+    let bombTex = null;
+    function bombTexture() {
+        if (bombTex) return bombTex;
+        const c = document.createElement('canvas');
+        c.width = c.height = 128;
+        const g = c.getContext('2d');
+        // 導火線
+        g.strokeStyle = '#d9b26a';
+        g.lineWidth = 6;
+        g.lineCap = 'round';
+        g.beginPath();
+        g.moveTo(84, 38);
+        g.quadraticCurveTo(100, 20, 108, 16);
+        g.stroke();
+        // 口金
+        g.save();
+        g.translate(82, 42);
+        g.rotate(Math.PI / 4);
+        g.fillStyle = '#5a5f6a';
+        g.fillRect(-11, -8, 22, 16);
+        g.restore();
+        // 本体
+        const body = g.createRadialGradient(48, 60, 6, 58, 74, 44);
+        body.addColorStop(0, '#6b7180');
+        body.addColorStop(0.5, '#262a33');
+        body.addColorStop(1, '#0b0d12');
+        g.fillStyle = body;
+        g.beginPath();
+        g.arc(58, 74, 40, 0, Math.PI * 2);
+        g.fill();
+        g.lineWidth = 3;
+        g.strokeStyle = '#000';
+        g.stroke();
+        // ハイライト
+        g.fillStyle = 'rgba(255,255,255,0.45)';
+        g.beginPath();
+        g.ellipse(44, 58, 10, 6, -0.7, 0, Math.PI * 2);
+        g.fill();
+        // 火花
+        const sp = g.createRadialGradient(110, 14, 0, 110, 14, 16);
+        sp.addColorStop(0, '#fff');
+        sp.addColorStop(0.3, '#ffe14d');
+        sp.addColorStop(1, 'rgba(255,90,0,0)');
+        g.fillStyle = sp;
+        g.beginPath();
+        g.arc(110, 14, 16, 0, Math.PI * 2);
+        g.fill();
+        bombTex = new THREE.CanvasTexture(c);
+        bombTex.colorSpace = THREE.SRGBColorSpace;
+        return bombTex;
+    }
+
+    // ヒント用: 赤く光る輪の中に爆弾 (灰色のブロック越しでも目立つように)
+    let hintTex = null;
+    function hintTexture() {
+        if (hintTex) return hintTex;
+        const c = document.createElement('canvas');
+        c.width = c.height = 128;
+        const g = c.getContext('2d');
+        const halo = g.createRadialGradient(64, 64, 20, 64, 64, 64);
+        halo.addColorStop(0, 'rgba(255,60,30,0.95)');
+        halo.addColorStop(0.6, 'rgba(255,60,30,0.55)');
+        halo.addColorStop(1, 'rgba(255,60,30,0)');
+        g.fillStyle = halo;
+        g.fillRect(0, 0, 128, 128);
+        g.strokeStyle = '#ffe14d';
+        g.lineWidth = 5;
+        g.beginPath();
+        g.arc(64, 64, 52, 0, Math.PI * 2);
+        g.stroke();
+        g.drawImage(bombTexture().image, 18, 18, 92, 92);
+        hintTex = new THREE.CanvasTexture(c);
+        hintTex.colorSpace = THREE.SRGBColorSpace;
+        return hintTex;
+    }
+
+    // 炎用のぼかした光の粒
+    let glowTex = null;
+    function glowTexture() {
+        if (glowTex) return glowTex;
+        const c = document.createElement('canvas');
+        c.width = c.height = 64;
+        const g = c.getContext('2d');
+        const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+        gr.addColorStop(0, 'rgba(255,255,255,1)');
+        gr.addColorStop(0.35, 'rgba(255,255,255,0.6)');
+        gr.addColorStop(1, 'rgba(255,255,255,0)');
+        g.fillStyle = gr;
+        g.fillRect(0, 0, 64, 64);
+        glowTex = new THREE.CanvasTexture(c);
+        return glowTex;
+    }
+
+    const texCache = {};
+    function numTexture(n) {
+        if (texCache[n]) return texCache[n];
+        const c = document.createElement('canvas');
+        c.width = c.height = 128;
+        const g = c.getContext('2d');
+        g.font = `bold ${n >= 10 ? 70 : 92}px "Segoe UI", Arial, sans-serif`;
+        g.textAlign = 'center';
+        g.textBaseline = 'middle';
+        g.lineJoin = 'round';
+        g.lineWidth = 14;
+        g.strokeStyle = 'rgba(0, 0, 0, 0.9)';
+        g.strokeText(String(n), 64, 70);
+        g.fillStyle = NUM_COLORS[n] || HIGH_COLOR;
+        g.fillText(String(n), 64, 70);
+        const tex = new THREE.CanvasTexture(c);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        return (texCache[n] = tex);
+    }
+
+    // ===== 効果音 (Web Audio で合成。音声ファイルは不要) =====
+    const SOUND_KEY = 'minesweeper3d-sound';
+    let soundOn = true;
+    try { soundOn = localStorage.getItem(SOUND_KEY) !== 'off'; } catch {}
+    let audio = null;
+    let noiseBuf = null;
+
+    function getAudio() {
+        if (!audio) {
+            const AC = window.AudioContext || window.webkitAudioContext;
+            if (!AC) return null;
+            audio = new AC();
+        }
+        if (audio.state === 'suspended') audio.resume();
+        return audio;
+    }
+
+    // 単音: 周波数を freq → freq2 へ滑らせ、音量は急に立ち上がってから減衰
+    function tone(ac, { freq, freq2 = freq, dur = 0.1, type = 'sine', vol = 0.2, delay = 0 }) {
+        const t0 = ac.currentTime + delay;
+        const osc = ac.createOscillator();
+        const gain = ac.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq, t0);
+        osc.frequency.exponentialRampToValueAtTime(Math.max(freq2, 1), t0 + dur);
+        gain.gain.setValueAtTime(0.0001, t0);
+        gain.gain.exponentialRampToValueAtTime(vol, t0 + 0.005);
+        gain.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+        osc.connect(gain).connect(ac.destination);
+        osc.start(t0);
+        osc.stop(t0 + dur + 0.02);
+    }
+
+    // ノイズ: 爆発音や花火の「パン」に使う
+    function noise(ac, { dur = 0.3, vol = 0.3, f1 = 3000, f2 = 100, delay = 0, type = 'lowpass' }) {
+        if (!noiseBuf) {
+            noiseBuf = ac.createBuffer(1, ac.sampleRate * 2, ac.sampleRate);
+            const d = noiseBuf.getChannelData(0);
+            for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+        }
+        const t0 = ac.currentTime + delay;
+        const src = ac.createBufferSource();
+        src.buffer = noiseBuf;
+        const filter = ac.createBiquadFilter();
+        filter.type = type;
+        filter.frequency.setValueAtTime(f1, t0);
+        filter.frequency.exponentialRampToValueAtTime(Math.max(f2, 1), t0 + dur);
+        const gain = ac.createGain();
+        gain.gain.setValueAtTime(vol, t0);
+        gain.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+        src.connect(filter).connect(gain).connect(ac.destination);
+        src.start(t0, Math.random());
+        src.stop(t0 + dur + 0.02);
+    }
+
+    const SFX = {
+        open: ac => tone(ac, { freq: 620, freq2: 420, dur: 0.07, type: 'triangle', vol: 0.18 }),
+        cascade: (ac, n) => {
+            const steps = Math.min(8, 2 + Math.floor(n / 4));
+            for (let k = 0; k < steps; k++)
+                tone(ac, { freq: 500 + k * 90, freq2: 400 + k * 90, dur: 0.06, type: 'triangle', vol: 0.13, delay: k * 0.035 });
+        },
+        flag: ac => {
+            tone(ac, { freq: 880, freq2: 700, dur: 0.07, type: 'square', vol: 0.06 });
+            tone(ac, { freq: 1320, dur: 0.09, type: 'square', vol: 0.05, delay: 0.05 });
+        },
+        question: ac => tone(ac, { freq: 660, freq2: 990, dur: 0.12, type: 'triangle', vol: 0.14 }),
+        unflag: ac => tone(ac, { freq: 520, freq2: 300, dur: 0.08, type: 'triangle', vol: 0.12 }),
+        hint: ac => [784, 988, 1319, 1568].forEach((f, k) =>
+            tone(ac, { freq: f, dur: 0.25, type: 'sine', vol: 0.12, delay: k * 0.06 })),
+        nope: ac => tone(ac, { freq: 180, freq2: 140, dur: 0.15, type: 'square', vol: 0.06 }),
+        explode: ac => {
+            noise(ac, { dur: 1.8, vol: 0.7, f1: 2500, f2: 60 });
+            tone(ac, { freq: 140, freq2: 30, dur: 1.0, type: 'sine', vol: 0.6 });
+            noise(ac, { dur: 0.6, vol: 0.25, f1: 1200, f2: 200, delay: 0.25, type: 'bandpass' }); // 燃え上がる音
+        },
+        win: ac => {
+            // ファンファーレ: ド・ミ・ソ・ド → 和音
+            [523, 659, 784, 1047].forEach((f, k) =>
+                tone(ac, { freq: f, dur: 0.18, type: 'square', vol: 0.07, delay: k * 0.11 }));
+            [523, 659, 784, 1047].forEach(f =>
+                tone(ac, { freq: f, dur: 0.9, type: 'triangle', vol: 0.09, delay: 0.46 }));
+        },
+        pop: ac => {
+            noise(ac, { dur: 0.25, vol: 0.18, f1: 4000, f2: 300 });
+            for (let k = 0; k < 4; k++) // パチパチ
+                noise(ac, { dur: 0.05, vol: 0.05, f1: 6000, f2: 3000, delay: 0.12 + Math.random() * 0.35, type: 'highpass' });
+        },
+    };
+
+    function play(name, ...args) {
+        if (!soundOn) return;
+        const ac = getAudio();
+        if (ac) SFX[name](ac, ...args);
+    }
+
+    function updateSoundButton() {
+        const b = $('sound');
+        b.textContent = soundOn ? '🔊 音 ON' : '🔇 音 OFF';
+        b.classList.toggle('muted', !soundOn);
+    }
+
+    // ===== ゲーム状態 =====
+    let N = 6, MINES = 25, levelKey = 'normal';
+    let cells = [];
+    let group = null;
+    let state = 'ready'; // ready | playing | won | lost
+    let openedCount = 0, flagCount = 0, boomIdx = -1;
+    let startTime = 0, timerId = null;
+    let sliceAxis = -1, sliceLayer = 0;
+    let hoverIdx = -1;
+    let flagMode = false;
+    let hintMode = false, hintsLeft = 2;
+    let hintSprites = [];
+
+    const coord = c => [c.x, c.y, c.z];
+    const inSlice = c => sliceAxis < 0 || coord(c)[sliceAxis] === sliceLayer;
+
+    function newGame() {
+        levelKey = $('level').value;
+        ({ n: N, mines: MINES, hints: hintsLeft } = LEVELS[levelKey]);
+        hintSprites = [];
+        setHintMode(false);
+        updateHintButton();
+
+        if (group) {
+            scene.remove(group);
+            group.traverse(o => { if (o.isSprite) o.material.dispose(); });
+        }
+        group = new THREE.Group();
+        scene.add(group);
+
+        cells = [];
+        const off = (N - 1) / 2;
+        // インデックス = x + y*N + z*N*N
+        for (let z = 0; z < N; z++) {
+            for (let y = 0; y < N; y++) {
+                for (let x = 0; x < N; x++) {
+                    const idx = cells.length;
+                    const cube = new THREE.Mesh(boxGeo, MAT.hidden);
+                    cube.position.set(x - off, y - off, z - off);
+                    cube.userData.idx = idx;
+                    const edges = new THREE.LineSegments(edgeGeo, edgeMat);
+                    cube.add(edges);
+                    group.add(cube);
+                    cells.push({ x, y, z, mine: false, count: 0, opened: false, flagged: false, question: false, hinted: false, hintSprite: null, cube, edges, sprite: null, nb: [] });
+                }
+            }
+        }
+        // 26近傍
+        for (const c of cells) {
+            for (let dz = -1; dz <= 1; dz++)
+                for (let dy = -1; dy <= 1; dy++)
+                    for (let dx = -1; dx <= 1; dx++) {
+                        if (!dx && !dy && !dz) continue;
+                        const x = c.x + dx, y = c.y + dy, z = c.z + dz;
+                        if (x < 0 || y < 0 || z < 0 || x >= N || y >= N || z >= N) continue;
+                        c.nb.push(x + y * N + z * N * N);
+                    }
+        }
+
+        group.add(makeAxes(off));
+
+        stopExplosion();
+        stopFireworks();
+        $('flash').className = '';
+        state = 'ready';
+        openedCount = 0;
+        flagCount = 0;
+        boomIdx = -1;
+        hoverIdx = -1;
+        stopTimer();
+        $('time').textContent = '0';
+        $('message').classList.add('hidden');
+        updateMinesLabel();
+        showBest();
+
+        $('layer').max = N - 1;
+        sliceLayer = Math.min(sliceLayer, N - 1);
+        $('layer').value = sliceLayer;
+        updateSliceLabel();
+
+        fitCamera();
+        refreshAll();
+    }
+
+    // 立方体の角から伸びる X/Y/Z の色付きガイド線
+    function makeAxes(off) {
+        const o = -off - 0.7, len = N + 0.4;
+        const pts = [o, o, o, o + len, o, o, o, o, o, o, o + len, o, o, o, o, o, o, o + len];
+        const cols = [1, .36, .36, 1, .36, .36, .35, .83, .35, .35, .83, .35, .31, .64, 1, .31, .64, 1];
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+        geo.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3));
+        return new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ vertexColors: true }));
+    }
+
+    function fitCamera() {
+        // 表示領域がまだ 0 のとき(読み込み直後など)は縦横比 1 として扱う
+        const w = stage.clientWidth, h = stage.clientHeight;
+        const aspect = w > 0 && h > 0 ? w / h : 1;
+        const dist = N * 2.4 * Math.max(1, 1 / aspect);
+        camera.position.set(0.55, 0.45, 0.7).normalize().multiplyScalar(dist);
+        controls.target.set(0, 0, 0);
+        controls.minDistance = N * 0.8;
+        controls.maxDistance = N * 6;
+        controls.update();
+    }
+
+    function placeMines(safe) {
+        const all = cells.map((_, i) => i);
+        const excl = new Set([safe, ...cells[safe].nb]);
+        let pool = all.filter(i => !excl.has(i));
+        if (pool.length < MINES) pool = all.filter(i => i !== safe);
+        for (let i = pool.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            [pool[i], pool[j]] = [pool[j], pool[i]];
+        }
+        for (let k = 0; k < MINES; k++) cells[pool[k]].mine = true;
+        for (const c of cells) c.count = c.nb.reduce((s, j) => s + (cells[j].mine ? 1 : 0), 0);
+    }
+
+    // ===== 表示更新 =====
+    function updateCell(i) {
+        const c = cells[i];
+        const vis = inSlice(c);
+        if (c.opened) {
+            c.cube.visible = false;
+            if (c.sprite) {
+                c.sprite.material.opacity = vis ? 1 : 0.12;
+                const s = vis && i === hoverIdx ? 0.72 : 0.58;
+                c.sprite.scale.set(s, s, 1);
+            }
+            return;
+        }
+        if (c.hintSprite) {
+            // ヒントの爆弾は、旗を立てるかゲームが終わるまで壁越しに見せる
+            c.hintSprite.visible = !c.flagged && state === 'playing';
+            c.hintSprite.material.opacity = vis ? 0.95 : 0.3;
+        }
+        if (state === 'lost' && c.mine && !c.flagged) {
+            c.cube.visible = false; // 爆弾スプライトを見せる
+            return;
+        }
+        c.cube.visible = true;
+        c.edges.visible = vis;
+        if (state === 'lost' && !c.flagged) {
+            c.edges.visible = false;
+            c.cube.material = MAT.lostGhost;
+            return;
+        }
+        let mat;
+        if (state === 'lost' && c.flagged && !c.mine) mat = MAT.wrong;
+        else if (state === 'won' && c.mine) mat = MAT.gold;
+        else if (c.flagged) mat = i === hoverIdx ? MAT.flagHover : MAT.flag;
+        else if (c.hinted) mat = MAT.hint;
+        else if (c.question) mat = i === hoverIdx ? MAT.questionHover : MAT.question;
+        else mat = i === hoverIdx ? MAT.hover : MAT.hidden;
+        if (!vis) {
+            const plain = mat === MAT.hidden || mat === MAT.hover || mat === MAT.question || mat === MAT.questionHover;
+            mat = plain ? MAT.ghost : MAT.ghostRed;
+        }
+        c.cube.material = mat;
+    }
+
+    function refreshAll() {
+        for (let i = 0; i < cells.length; i++) updateCell(i);
+    }
+
+    function updateMinesLabel() {
+        $('mines').textContent = MINES - flagCount;
+    }
+
+    function updateSliceLabel() {
+        $('layer').disabled = sliceAxis < 0;
+        $('layerLabel').textContent = sliceAxis < 0 ? '-' : `${AXIS_NAMES[sliceAxis]} = ${sliceLayer + 1} / ${N}`;
+    }
+
+    // ===== ヒント =====
+    function updateHintButton() {
+        const b = $('hint');
+        b.textContent = hintMode ? '💡 数字を選んでください' : `💡 ヒント 残り${hintsLeft}`;
+        b.disabled = hintsLeft <= 0;
+        b.classList.toggle('hinting', hintMode);
+    }
+
+    function setHintMode(on) {
+        hintMode = on;
+        updateHintButton();
+    }
+
+    function useHint(i) {
+        const c = i >= 0 ? cells[i] : null;
+        if (!c || !c.opened || c.count === 0) {
+            showToast('ヒントは、開いている「数字」を選んでください');
+            play('nope');
+            return;
+        }
+        const cand = c.nb.filter(j => cells[j].mine && !cells[j].flagged && !cells[j].hinted);
+        if (!cand.length) {
+            showToast('この数字の周りには、まだ見つかっていない爆弾はありません');
+            play('nope');
+            return;
+        }
+        const j = cand[Math.floor(Math.random() * cand.length)];
+        const d = cells[j];
+        d.hinted = true;
+        // depthTest を切って、手前のマスがあっても透けて見えるようにする
+        const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: hintTexture(), transparent: true, depthTest: false, depthWrite: false }));
+        sp.position.copy(d.cube.position);
+        sp.renderOrder = 10;
+        group.add(sp);
+        d.hintSprite = sp;
+        hintSprites.push(sp);
+        hintsLeft--;
+        setHintMode(false);
+        updateCell(j);
+        play('hint');
+        showToast(`💡 爆弾をひとつ透かしました (残り${hintsLeft}回)`);
+    }
+
+    let toastTimer = 0;
+    function showToast(text) {
+        const t = $('toast');
+        t.textContent = text;
+        t.classList.add('show');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => t.classList.remove('show'), 2200);
+    }
+
+    function setHover(i) {
+        if (i === hoverIdx) return;
+        const prev = hoverIdx;
+        hoverIdx = i;
+        if (prev >= 0 && cells[prev]) updateCell(prev);
+        if (i >= 0) updateCell(i);
+    }
+
+    // ===== タイマーとベストタイム =====
+    function startTimer() {
+        startTime = performance.now();
+        timerId = setInterval(() => {
+            $('time').textContent = Math.floor((performance.now() - startTime) / 1000);
+        }, 250);
+    }
+    function stopTimer() {
+        if (timerId) clearInterval(timerId);
+        timerId = null;
+    }
+    const bestKey = () => `minesweeper3d-best-${levelKey}`;
+    function loadBest() {
+        try { const v = parseFloat(localStorage.getItem(bestKey())); return isNaN(v) ? null : v; }
+        catch { return null; }
+    }
+    function showBest() {
+        const b = loadBest();
+        $('best').textContent = b == null ? '-' : `${b.toFixed(1)}s`;
+    }
+
+    // ===== ゲームロジック =====
+    function openFrom(start) {
+        const stack = [start];
+        while (stack.length) {
+            const i = stack.pop();
+            const c = cells[i];
+            if (c.opened || c.flagged || c.mine) continue;
+            c.opened = true;
+            c.question = false;
+            openedCount++;
+            if (c.count > 0) {
+                const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: numTexture(c.count), transparent: true, depthWrite: false }));
+                sp.position.copy(c.cube.position);
+                sp.userData.idx = i;
+                group.add(sp);
+                c.sprite = sp;
+            } else {
+                for (const j of c.nb) if (!cells[j].opened) stack.push(j);
+            }
+            updateCell(i);
+        }
+    }
+
+    function chord(i) {
+        const c = cells[i];
+        if (c.count === 0) return;
+        const flags = c.nb.filter(j => cells[j].flagged).length;
+        if (flags !== c.count) return;
+        const before = openedCount;
+        for (const j of c.nb) {
+            const d = cells[j];
+            if (d.opened || d.flagged) continue;
+            if (d.mine) { lose(j); return; }
+            openFrom(j);
+        }
+        playOpenSound(openedCount - before);
+        checkWin();
+    }
+
+    function playOpenSound(n) {
+        if (n <= 0) return;
+        play(n > 1 ? 'cascade' : 'open', n);
+    }
+
+    function act(i, mode) {
+        if (state === 'won' || state === 'lost') { nudgeMessage(); return; }
+        if (mode === 'hint') { useHint(i); return; }
+        if (i < 0) return;
+        const c = cells[i];
+        if (c.opened) { chord(i); return; }
+        if (mode === 'flag') {
+            // なし → 🚩旗 → ？ → なし の順に切り替える
+            if (c.flagged) {
+                c.flagged = false;
+                c.question = true;
+                flagCount--;
+                play('question');
+            } else if (c.question) {
+                c.question = false;
+                play('unflag');
+            } else {
+                c.flagged = true;
+                flagCount++;
+                play('flag');
+            }
+            updateMinesLabel();
+            updateCell(i);
+            return;
+        }
+        if (c.flagged) return;
+        if (state === 'ready') {
+            placeMines(i);
+            state = 'playing';
+            startTimer();
+        }
+        if (c.mine) { lose(i); return; }
+        const before = openedCount;
+        openFrom(i);
+        playOpenSound(openedCount - before);
+        checkWin();
+    }
+
+    function checkWin() {
+        if (state !== 'playing' || openedCount !== cells.length - MINES) return;
+        state = 'won';
+        stopTimer();
+        const sec = (performance.now() - startTime) / 1000;
+        $('time').textContent = Math.floor(sec);
+        for (const c of cells) if (c.mine) { c.flagged = true; c.question = false; }
+        flagCount = MINES;
+        play('win');
+        updateMinesLabel();
+        setHintMode(false);
+
+        // 全体が見えるようにスライスを解除
+        sliceAxis = -1;
+        $('axis').value = '-1';
+        updateSliceLabel();
+        refreshAll();
+
+        const best = loadBest();
+        const record = best == null || sec < best;
+        if (record) { try { localStorage.setItem(bestKey(), String(sec)); } catch {} }
+        showBest();
+
+        startFireworks();
+        controls.autoRotate = true; // 金色になった爆弾を見せびらかすように回す
+        playFlash('win');
+        showMessage(`🎉 クリア! ${sec.toFixed(1)}秒${record ? ' 🏆 ベスト更新!' : ''}`, 'win');
+    }
+
+    function playFlash(kind) {
+        const flash = $('flash');
+        flash.className = '';
+        void flash.offsetWidth; // アニメーションを確実に再生し直す
+        flash.className = `${kind} go`;
+    }
+
+    // ===== クリア演出 (花火) =====
+    const FW_COLORS = [0xff5c5c, 0xffe14d, 0x5ad35a, 0x4fa3ff, 0xc38bff, 0xff7ad9, 0x3fe0d0, 0xffffff];
+    const win = { active: false, t: 0, next: 0, parts: [], g: null };
+
+    function startFireworks() {
+        stopFireworks();
+        win.g = new THREE.Group();
+        scene.add(win.g); // 自動回転の影響を受けないよう、盤面ではなくシーンに置く
+        win.active = true;
+        win.t = 0;
+        win.next = 0;
+    }
+
+    function stopFireworks() {
+        if (win.g) {
+            scene.remove(win.g);
+            for (const p of win.parts) p.sp.material.dispose();
+        }
+        win.g = null;
+        win.parts = [];
+        win.active = false;
+        controls.autoRotate = false;
+    }
+
+    function spawnBurst() {
+        const center = new THREE.Vector3().randomDirection().multiplyScalar(N * (0.55 + Math.random() * 0.45));
+        const col = new THREE.Color(FW_COLORS[Math.floor(Math.random() * FW_COLORS.length)]);
+        const col2 = new THREE.Color(FW_COLORS[Math.floor(Math.random() * FW_COLORS.length)]);
+        const speed = N * (0.45 + Math.random() * 0.25);
+        play('pop');
+        for (let k = 0; k < 55; k++) {
+            const sp = new THREE.Sprite(new THREE.SpriteMaterial({
+                map: glowTexture(), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+                color: k % 3 ? col : col2,
+            }));
+            sp.position.copy(center);
+            win.g.add(sp);
+            win.parts.push({
+                sp,
+                vel: new THREE.Vector3().randomDirection().multiplyScalar(speed * (0.7 + Math.random() * 0.3)),
+                life: 0,
+                max: 1.1 + Math.random() * 0.7,
+            });
+        }
+    }
+
+    function updateFireworks(dt) {
+        if (!win.active) return;
+        win.t += dt;
+        if (win.t < 5 && win.t >= win.next) {
+            spawnBurst();
+            if (Math.random() < 0.35) spawnBurst(); // ときどき2発同時に
+            win.next = win.t + 0.2 + Math.random() * 0.3;
+        }
+        win.parts = win.parts.filter(p => {
+            p.life += dt;
+            const t = p.life / p.max;
+            if (t >= 1) {
+                win.g.remove(p.sp);
+                p.sp.material.dispose();
+                return false;
+            }
+            p.vel.y -= N * 0.35 * dt;           // 重力で垂れ下がる
+            p.vel.multiplyScalar(1 - 1.6 * dt);  // 空気抵抗
+            p.sp.position.addScaledVector(p.vel, dt);
+            p.sp.material.opacity = (1 - t) * (0.75 + Math.random() * 0.25); // きらめき
+            const s = 0.45 * (1 - t * 0.6);
+            p.sp.scale.set(s, s, 1);
+            return true;
+        });
+        if (win.t >= 5 && !win.parts.length) win.active = false;
+    }
+
+    function lose(i) {
+        state = 'lost';
+        boomIdx = i;
+        stopTimer();
+
+        // 全体が見えるようにスライスを解除
+        sliceAxis = -1;
+        $('axis').value = '-1';
+        updateSliceLabel();
+
+        // 旗の立っていない地雷すべてに爆弾マークを出す
+        for (let k = 0; k < cells.length; k++) {
+            const c = cells[k];
+            if (!c.mine || c.flagged) continue;
+            const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: bombTexture(), transparent: true }));
+            sp.position.copy(c.cube.position);
+            const s = k === i ? 1.15 : 0.75;
+            sp.scale.set(s, s, 1);
+            if (k === i) sp.material.color.set(0xffb08a);
+            group.add(sp);
+        }
+        refreshAll();
+        startExplosion(cells[i].cube.position);
+        play('explode');
+        setHintMode(false);
+        playFlash('lose');
+        showMessage('💥 地雷が爆発! ゲームオーバー', 'lose');
+    }
+
+    // ===== 爆発エフェクト (炎・閃光・揺れ) =====
+    const fx = { group: null, parts: [], light: null, flare: null, t: 0, shake: 0 };
+    const FIRE_COLORS = [new THREE.Color(1, 0.78, 0.3), new THREE.Color(1, 0.4, 0.05), new THREE.Color(0.7, 0.1, 0.02)];
+    const tmpColor = new THREE.Color();
+
+    function resetFlame(p) {
+        p.life = 0;
+        p.max = 0.5 + Math.random() * 0.6;
+        p.sp.position.set((Math.random() - 0.5) * 0.5, -0.25 + Math.random() * 0.2, (Math.random() - 0.5) * 0.5);
+        p.vel.set((Math.random() - 0.5) * 0.4, 0.9 + Math.random() * 1.1, (Math.random() - 0.5) * 0.4);
+    }
+
+    function startExplosion(pos) {
+        stopExplosion();
+        const g = new THREE.Group();
+        g.position.copy(pos);
+        group.add(g);
+        fx.group = g;
+        fx.t = 0;
+        fx.shake = 0.6;
+
+        const mk = () => {
+            const sp = new THREE.Sprite(new THREE.SpriteMaterial({
+                map: glowTexture(), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+            }));
+            g.add(sp);
+            return sp;
+        };
+        // 燃え続ける炎
+        for (let k = 0; k < 60; k++) {
+            const p = { sp: mk(), vel: new THREE.Vector3(), burst: false };
+            resetFlame(p);
+            p.life = Math.random() * p.max; // 最初からばらけて燃えている状態にする
+            fx.parts.push(p);
+        }
+        // 爆発の瞬間に四方へ飛び散る火の粉
+        for (let k = 0; k < 40; k++) {
+            const p = { sp: mk(), vel: new THREE.Vector3().randomDirection().multiplyScalar(2 + Math.random() * 3), burst: true, life: 0, max: 0.5 + Math.random() * 0.5 };
+            fx.parts.push(p);
+        }
+        // 閃光
+        fx.flare = mk();
+        fx.flare.material.color.set(0xffd27a);
+        // 周りを照らす光
+        fx.light = new THREE.PointLight(0xff7a1a, 0, N * 1.6, 1);
+        g.add(fx.light);
+    }
+
+    function stopExplosion() {
+        fx.group = null;
+        fx.parts = [];
+        fx.light = null;
+        fx.flare = null;
+        fx.shake = 0;
+    }
+
+    function updateFx(dt) {
+        if (!fx.group) return;
+        fx.t += dt;
+        fx.shake = Math.max(0, fx.shake - dt);
+
+        for (const p of fx.parts) {
+            p.life += dt;
+            let t = p.life / p.max;
+            if (t >= 1) {
+                if (p.burst) { p.sp.visible = false; continue; }
+                resetFlame(p);
+                t = 0;
+            }
+            p.sp.position.addScaledVector(p.vel, dt);
+            if (p.burst) p.vel.multiplyScalar(1 - 2.5 * dt);
+            // 黄 → 橙 → 赤 と色を変え、上がるほど薄く
+            if (t < 0.4) tmpColor.copy(FIRE_COLORS[0]).lerp(FIRE_COLORS[1], t / 0.4);
+            else tmpColor.copy(FIRE_COLORS[1]).lerp(FIRE_COLORS[2], (t - 0.4) / 0.6);
+            p.sp.material.color.copy(tmpColor);
+            p.sp.material.opacity = (1 - t) * (p.burst ? 1 : 0.5);
+            const s = p.burst ? 0.35 * (1 - t) + 0.1 : 0.55 + t * 0.5;
+            p.sp.scale.set(s, s, 1);
+        }
+
+        // 閃光は0.5秒で広がって消える
+        const ft = Math.min(fx.t / 0.5, 1);
+        fx.flare.visible = ft < 1;
+        const fs = 1 + ft * N * 0.9;
+        fx.flare.scale.set(fs, fs, 1);
+        fx.flare.material.opacity = 1 - ft;
+
+        // 最初は強く光り、その後は炎らしくちらつく
+        fx.light.intensity = fx.t < 0.3 ? 25 * (1 - fx.t / 0.3) + 4 : 3.5 + Math.sin(fx.t * 23) * 0.8 + Math.random() * 1.2;
+    }
+
+    function showMessage(text, kind) {
+        $('messageText').textContent = text;
+        const m = $('message');
+        m.className = `message ${kind}`;
+    }
+
+    // 終了後にクリックされたら、メッセージを揺らして気づかせる
+    function nudgeMessage() {
+        play('nope');
+        const m = $('message');
+        m.classList.remove('nudge');
+        void m.offsetWidth;
+        m.classList.add('nudge');
+    }
+
+    // ===== 入力 =====
+    const raycaster = new THREE.Raycaster();
+    const ndc = new THREE.Vector2();
+    function pick(cx, cy) {
+        const r = renderer.domElement.getBoundingClientRect();
+        ndc.set(((cx - r.left) / r.width) * 2 - 1, -((cy - r.top) / r.height) * 2 + 1);
+        raycaster.setFromCamera(ndc, camera);
+        const targets = [];
+        for (const c of cells) {
+            if (!inSlice(c)) continue;
+            if (!c.opened) targets.push(c.cube);
+            else if (c.sprite) targets.push(c.sprite);
+        }
+        const hit = raycaster.intersectObjects(targets, false)[0];
+        return hit ? hit.object.userData.idx : -1;
+    }
+
+    const dom = renderer.domElement;
+    const pointers = new Set();
+    let press = null;
+    let longTimer = 0;
+
+    dom.addEventListener('contextmenu', e => e.preventDefault());
+
+    dom.addEventListener('pointerdown', e => {
+        pointers.add(e.pointerId);
+        clearTimeout(longTimer);
+        if (pointers.size > 1) { press = null; return; } // ピンチ操作中は判定しない
+        press = { x: e.clientX, y: e.clientY, button: e.button, moved: false, long: false };
+        if (e.pointerType !== 'mouse') {
+            longTimer = setTimeout(() => {
+                if (!press || press.moved) return;
+                press.long = true;
+                act(pick(press.x, press.y), 'flag');
+                if (navigator.vibrate) navigator.vibrate(30);
+            }, 450);
+        }
+    });
+
+    dom.addEventListener('pointermove', e => {
+        if (press && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 6) {
+            press.moved = true;
+            clearTimeout(longTimer);
+        }
+        if (e.pointerType === 'mouse' && !press) setHover(pick(e.clientX, e.clientY));
+    });
+
+    dom.addEventListener('pointerup', e => {
+        pointers.delete(e.pointerId);
+        clearTimeout(longTimer);
+        const p = press;
+        press = null;
+        if (!p || p.moved || p.long || p.button === 1) return;
+        const mode = hintMode ? 'hint' : (p.button === 2 || flagMode ? 'flag' : 'open');
+        act(pick(e.clientX, e.clientY), mode);
+        if (e.pointerType === 'mouse') { hoverIdx = -1; setHover(pick(e.clientX, e.clientY)); }
+    });
+
+    dom.addEventListener('pointercancel', e => {
+        pointers.delete(e.pointerId);
+        clearTimeout(longTimer);
+        press = null;
+    });
+
+    dom.addEventListener('pointerleave', e => {
+        if (e.pointerType === 'mouse') setHover(-1);
+    });
+
+    // ===== UI =====
+    $('level').addEventListener('change', newGame);
+    $('restart').addEventListener('click', newGame);
+    $('again').addEventListener('click', newGame);
+
+    $('axis').addEventListener('change', e => {
+        sliceAxis = parseInt(e.target.value, 10);
+        updateSliceLabel();
+        refreshAll();
+    });
+    $('layer').addEventListener('input', e => {
+        sliceLayer = parseInt(e.target.value, 10);
+        updateSliceLabel();
+        refreshAll();
+    });
+    $('flagMode').addEventListener('click', e => {
+        flagMode = !flagMode;
+        e.currentTarget.textContent = `🚩 旗モード: ${flagMode ? 'ON' : 'OFF'}`;
+        e.currentTarget.classList.toggle('on', flagMode);
+    });
+    $('sound').addEventListener('click', () => {
+        soundOn = !soundOn;
+        try { localStorage.setItem(SOUND_KEY, soundOn ? 'on' : 'off'); } catch {}
+        updateSoundButton();
+        play('flag'); // ONにしたとき確認の音
+    });
+    updateSoundButton();
+
+    $('hint').addEventListener('click', () => {
+        if (hintMode) { setHintMode(false); return; } // もう一度押すとキャンセル
+        if (state !== 'playing') {
+            showToast(state === 'ready' ? 'まずはマスを開いてから使ってください' : 'ゲームは終了しています');
+            return;
+        }
+        setHintMode(true);
+    });
+
+    // ===== 向きの変更 (ボタン・矢印キー) =====
+    const ROT_STEP = Math.PI / 8; // 1回で22.5度
+    const rotPending = { theta: 0, phi: 0 };
+    const spherical = new THREE.Spherical();
+    const offset = new THREE.Vector3();
+    const ROT = {
+        left:  [-ROT_STEP, 0],
+        right: [ROT_STEP, 0],
+        up:    [0, -ROT_STEP],
+        down:  [0, ROT_STEP],
+    };
+    function rotateView(dir) {
+        rotPending.theta += ROT[dir][0];
+        rotPending.phi += ROT[dir][1];
+    }
+    // 毎フレーム、残りの回転量の一部を適用してなめらかに回す
+    function applyRotation() {
+        if (Math.abs(rotPending.theta) < 1e-4 && Math.abs(rotPending.phi) < 1e-4) return;
+        const dt = rotPending.theta * 0.25, dp = rotPending.phi * 0.25;
+        rotPending.theta -= dt;
+        rotPending.phi -= dp;
+        offset.copy(camera.position).sub(controls.target);
+        spherical.setFromVector3(offset);
+        spherical.theta += dt;
+        spherical.phi = Math.min(Math.PI - 0.05, Math.max(0.05, spherical.phi + dp));
+        offset.setFromSpherical(spherical);
+        camera.position.copy(controls.target).add(offset);
+        camera.lookAt(controls.target);
+    }
+    document.querySelectorAll('[data-rot]').forEach(b =>
+        b.addEventListener('click', () => rotateView(b.dataset.rot)));
+    $('resetView').addEventListener('click', () => {
+        rotPending.theta = rotPending.phi = 0;
+        fitCamera();
+    });
+
+    window.addEventListener('keydown', e => {
+        if (e.target.tagName === 'SELECT' || e.target.tagName === 'INPUT') return;
+        const arrows = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' };
+        if (arrows[e.key]) { e.preventDefault(); rotateView(arrows[e.key]); return; }
+        const k = e.key.toLowerCase();
+        if (k === 'r') { rotPending.theta = rotPending.phi = 0; fitCamera(); return; }
+        if (sliceAxis < 0 || (k !== 'q' && k !== 'e')) return;
+        sliceLayer = Math.max(0, Math.min(N - 1, sliceLayer + (k === 'e' ? 1 : -1)));
+        $('layer').value = sliceLayer;
+        updateSliceLabel();
+        refreshAll();
+    });
+
+    function resize() {
+        const w = stage.clientWidth, h = stage.clientHeight;
+        if (!w || !h) return;
+        renderer.setSize(w, h);
+        camera.aspect = w / h;
+        camera.updateProjectionMatrix();
+    }
+    new ResizeObserver(resize).observe(stage);
+    resize();
+
+    newGame();
+    const shakeOffset = new THREE.Vector3();
+    let animTime = 0;
+    controls.autoRotateSpeed = 4;
+    function frame(dt) {
+        applyRotation();
+        controls.update();
+        updateFx(dt);
+        updateFireworks(dt);
+        animTime += dt;
+        // ヒントの爆弾はドクドクと脈打たせて目立たせる
+        const hs = 0.95 + Math.sin(animTime * 6) * 0.12;
+        for (const sp of hintSprites) sp.scale.set(hs, hs, 1);
+        // クリア後の金色ブロックをきらめかせる
+        if (state === 'won') MAT.gold.emissiveIntensity = 0.7 + Math.sin(animTime * 5) * 0.5;
+        // 爆発直後はカメラを揺らす (描画後に元に戻す)
+        const amp = fx.shake > 0 ? 0.45 * (fx.shake / 0.6) : 0;
+        if (amp) camera.position.add(shakeOffset.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(amp));
+        renderer.render(scene, camera);
+        if (amp) camera.position.sub(shakeOffset);
+    }
+    const clock = new THREE.Clock();
+    renderer.setAnimationLoop(() => frame(Math.min(clock.getDelta(), 0.05)));
+
+    // デバッグ・確認用
+    window.__ms3d = {
+        get cells() { return cells; }, get state() { return state; }, act,
+        render(dt = 1 / 60) { frame(dt); },
+        get camPos() { return camera.position.toArray().map(v => +v.toFixed(2)); },
+    };
+    </script>
+</body>
+</html>
