@@ -58,7 +58,7 @@
     <kbd>矢印</kbd>/<kbd>WASD</kbd> 王様を動かす（兵は陣形を保って自動でついてくる）
     <kbd>クリック</kbd> その場所へ王様が自動で歩く（敵をクリックで王様が攻撃）<br>
     <kbd>1</kbd>〜<kbd>4</kbd> 陣形切り替え　<kbd>Space</kbd> オート進軍　<kbd>M</kbd> 音（音楽・効果音）ON/OFF<br>
-    <kbd>Q</kbd> 待機（兵はその場を守る）　<kbd>E</kbd> 集合ラッパ（王様のもとへ戻る。オート進軍を始めても集合）<br>
+    <kbd>Q</kbd> 待機（兵はその場を守る。敵の武将が名乗った後は、王様を遠巻きに守る）　<kbd>E</kbd> 集合ラッパ（王様のもとへ戻る。オート進軍を始めても集合）<br>
     <b>鼓舞オーラ</b>：王様の周りの光の輪に入っている兵は、ちからが1.25倍（水色の▲）。<br>
     <b>敵の武将</b>（2人）：兵が突っ込むと返り討ちにあいやすい。<kbd>Q</kbd>で兵を待たせ、王様で体当たりすると一騎打ち（先に3本）。勝つと王様が強くなり、周りの敵は逃げ出し、魔王も弱くなる。兵が待機して見守っていれば、さらに兵が全快して士気が上がる。負けると王様がやられる。武将の頭上の「勝ち目」を見て、自信がなければ先に進んで強くなってから戻ろう。<br>
     敵に体当たりで戦闘。勝敗は「ちから」の差で決まる確率勝負。2勝した兵は昇格して全快。傷ついた兵（退マーク）は王様の後ろに下がって回復する。灰色の捕虜に近づくと仲間になる（兵が少ないときほど多く現れ、騎士が足りなければ騎士が出やすい）。<br>
@@ -418,6 +418,37 @@ function moveHolder(u){
   u.stuck=ok?0:u.stuck+1;
 }
 
+/* ---------- 一騎打ちの場面の待機：王様を遠巻きに守る ---------- */
+// 武将が名乗ってから決着まで。それ以外の待機は、その場で止まるだけ
+function duelFoe(){
+  const d=battles.find(b=>b.duel);
+  if(d)return d.b;
+  return units.find(e=>e.kind==='general'&&e.alive&&e.met&&Math.abs(e.x-leader.x)<=7)||null;
+}
+// 守りの位置（王様から見た向き）。深手の兵が先に並ぶので、後ろ側から埋める
+const GUARD=[[-3,0],[-3,-2],[-3,2],[-1,-3],[-1,3],[1,-3],[1,3],[3,-2],[3,2],[3,0],[-3,-1],[-3,1],[-2,-3],[-2,3],[0,-3],[0,3],[2,-3],[2,3]];
+// 武将の近く（2マス）の位置は使わない。兵が突っ込んだり、道をふさいだりしないように
+const guardPosts=foe=>GUARD.filter(([dx,dy])=>Math.max(Math.abs(leader.x+dx-foe.x),Math.abs(leader.y+dy-foe.y))>2);
+function moveGuard(u,[px,py],foe){
+  if(u.busy)return;
+  u.hold={x:px,y:py}; // 決着のあとは、そのときの位置で止まる
+  let atk=null,bd=99;
+  if(!u.back)for(const e of units){
+    if(e.side!=='enemy'||!e.alive||e.busy||e.kind==='boss'||e.kind==='general'||(e.lord&&e.lord.alive))continue;
+    const dl=Math.abs(e.x-leader.x)+Math.abs(e.y-leader.y),d=Math.abs(e.x-u.x)+Math.abs(e.y-u.y);
+    if(dl<=5&&d<=4&&d<bd&&winP(u,e)>=0.2){bd=d;atk=e;} // 王様に近づく敵の兵は、体を張って止める
+  }
+  const tx=atk?atk.x:px,ty=atk?atk.y:py;
+  if(u.x===tx&&u.y===ty){u.stuck=0;return;}
+  // 王様と武将のいるマスはよけて回り込む（後ろで詰まって、武将の前に残らないように）
+  const shut=[idx(leader.x,leader.y),idx(foe.x,foe.y)],was=shut.map(i=>map[i]);
+  shut.forEach(i=>map[i]=ROCK);
+  const f=bfs(tx,ty,Math.min(u.x,tx)-10,Math.max(u.x,tx)+10);
+  shut.forEach((i,n)=>map[i]=was[n]);
+  const ok=stepField(u,f,{swap:u.stuck>2,attack:o=>o===atk});
+  u.stuck=ok?0:u.stuck+1;
+}
+
 function moveLeader(){
   const L=leader;if(L.busy){queued=null;return;}
   const d=inputDir();
@@ -493,9 +524,15 @@ function moveAllies(){
   const slots=FORMS[formation].slots,taken=new Set();
   for(const u of al)if(u.hold)taken.add(idx(u.hold.x,u.hold.y));
   const rallying=tickN<rallyT;
+  const foe=duelFoe(),posts=foe?guardPosts(foe):null,guarded=new Set(foe?[idx(leader.x,leader.y),idx(foe.x,foe.y)]:[]);
+  let gi=0;
   const ens=units.filter(u=>u.side==='enemy'&&u.alive&&Math.abs(u.x-L.x)+Math.abs(u.y-L.y)<=7);
   al.forEach(u=>{
-    if(u.hold){moveHolder(u);return;}
+    if(u.hold){
+      if(!foe){moveHolder(u);return;}
+      const p=posts[gi++%posts.length],spot=freeNear(leader.x+p[0],leader.y+p[1],guarded);
+      guarded.add(idx(spot[0],spot[1]));moveGuard(u,spot,foe);return;
+    }
     const s=u.back?REAR[ri++%REAR.length]:slots[fi++%slots.length];
     let[tx,ty]=freeNear(L.x+s[0],L.y+s[1],taken);
     taken.add(idx(tx,ty));
