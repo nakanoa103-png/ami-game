@@ -62,11 +62,13 @@
   }
   /* 遊んでいる最中は、押し間違えるとやり直しになるボタンを出さない */
   body.playing #startBtn,body.playing #newBtn,body.playing #modeBtn{display:none;}
+  @media (pointer:coarse){#wrap #followBtn{display:none;}}
 </style>
 </head>
 <body>
 <div id="helpPanel" hidden><div class="box"><button id="helpClose">とじる</button>
   <p class="help">
+    <b>マウス</b>：盤面の上で動かすと、動かした分だけ王様が歩き、手を止めると王様も止まる（「追随」ボタンで切れる）。<br>
     <b>スマホ</b>：画面のどこでも指を置いて倒すと、その方向へ王様が歩く。軽くタップすると、その場所へ向かう。<br>
     <kbd>矢印</kbd>/<kbd>WASD</kbd> 王様を動かす（兵は陣形を保って自動でついてくる）
     <kbd>クリック</kbd> その場所へ王様が自動で歩く（敵をクリックで王様が攻撃）<br>
@@ -113,6 +115,7 @@
       <button id="modeBtn">モード：通常</button>
       <button id="autoBtn">オート進軍</button>
       <button id="musicBtn">♪ 音</button>
+    <button id="followBtn">🖱 追随</button>
     <button id="helpBtn">？ 遊び方</button>
     </div>
   </div>
@@ -270,7 +273,7 @@ function newGame(){
     if(advField[idx(4,5)]<9999)break;
   }
   occ=new Array(MW*MH).fill(null);units=[];battles=[];fx=[];nid=1;
-  tickN=0;auto=false;holdT=0;goal=null;msg='';rallyT=0;moraleT=0;cheerT=0;banner=null;
+  tickN=0;auto=false;holdT=0;goal=null;pauseFollow();msg='';rallyT=0;moraleT=0;cheerT=0;banner=null;
   leader=add('ally','leader',4,5);leader.blockT=0;leader.restT=0;
   items=carry?carry.items.slice():[];
   if(!carry){
@@ -422,7 +425,7 @@ function duelP(gen,champ=leader){
 function checkGenerals(){
   for(const e of units){
     if(e.kind!=='general'||!e.alive||e.met||Math.abs(e.x-leader.x)>7)continue;
-    e.met=true;goal=null;if(auto)setAuto(false);
+    e.met=true;goal=null;pauseFollow();if(auto)setAuto(false);
     banner={a:e.name+'「王よ、一騎打ちを所望する！」',b:shogunWith()?'Q で兵を待たせ、王様で挑むか、G で将軍に任せる':'Q で兵を待たせて、王様で挑め（兵が突っ込むと返り討ち）',until:performance.now()+5000};
     sfx('challenge');
   }
@@ -522,7 +525,7 @@ function resolve(b){
   else if(l.kind==='boss'){state='clear';endAt=performance.now();stopMusic();sfx('clear');saveOk=writeSave();}
 }
 let held=null,queued=null,touchDir=null;
-function inputDir(){const d=touchDir||held||queued;queued=null;return d;}
+function inputDir(){const d=touchDir||held||queued||mouseStep();queued=null;return d;}
 function setAuto(v){if(v&&ex)return;if(v&&holding())rally();auto=v;holdT=0;if(v)goal=null;syncButtons();}
 
 /* ---------- 将軍に一騎打ちを任せる ---------- */
@@ -541,7 +544,7 @@ function sendShogun(){
   if(!gen){say('近くに敵の武将がいない');return;}
   if(shogun.busy||shogun.back){say(shogun.busy?'将軍は戦いの最中だ':'将軍は傷を癒している');return;}
   if(auto)setAuto(false);
-  goal=null;shogun.challenge=gen;say('ハヤテ、たのんだぞ！');sfx('horn');syncButtons();
+  goal=null;pauseFollow();shogun.challenge=gen;say('ハヤテ、たのんだぞ！');sfx('horn');syncButtons();
 }
 
 /* ---------- 号令：待機と集合ラッパ ---------- */
@@ -785,7 +788,7 @@ const nearDoor=()=>!!door&&!door.done&&Math.abs(leader.x-door.x)+Math.abs(leader
 const canEnter=()=>state==='play'&&!ex&&nearDoor()&&!leader.busy&&tickN>=door.shut;
 function checkDoor(){
   if(door.done||door.seen||Math.abs(leader.x-door.x)>6)return;
-  door.seen=true;goal=null;if(auto)setAuto(false);
+  door.seen=true;goal=null;pauseFollow();if(auto)setAuto(false);
   banner={a:'時の扉が現れた！',b:'扉の隣で T（扉をクリックでもOK）。宝を探す間も地上の戦いは続く',until:performance.now()+5000};
   sfx('door');
 }
@@ -838,7 +841,7 @@ function enterDoor(){
   }
   if(auto)setAuto(false);
   if(delve)leaveSage('swap');
-  goal=null;banner=null;held=queued=touchDir=null;down.length=0;
+  goal=null;pauseFollow();banner=null;held=queued=touchDir=null;down.length=0;
   occ[idx(leader.x,leader.y)]=null;
   if(!board)board=newBoard();
   const now=performance.now();
@@ -1057,7 +1060,7 @@ function exploreClick(px,py,button){
 }
 function exploreMove(d){if(ex&&!ex.end){ex.cx=Math.max(0,Math.min(EN-1,ex.cx+d[0]));ex.cy=Math.max(0,Math.min(EN-1,ex.cy+d[1]));}}
 function exploreKey(k,e){
-  if(KEYDIR[k]){e.preventDefault();exploreMove(KEYDIR[k]);return;}
+  if(KEYDIR[k]){e.preventDefault();pauseFollow();exploreMove(KEYDIR[k]);return;}
   if(k===' '||k==='Enter'){e.preventDefault();if(!e.repeat)openCell(ex.cy*EN+ex.cx);return;}
   if(k==='f'&&!e.repeat)flagCell(ex.cy*EN+ex.cx);
   if((k==='t'||k==='Escape')&&!e.repeat&&!ex.end)leaveDoor('back');
@@ -1518,8 +1521,8 @@ addEventListener('keydown',e=>{
   if(k==='g'&&!e.repeat){sendShogun();return;}
   if(k==='h'&&!e.repeat){sendSage();return;}
   if(k==='y'&&!e.repeat){sageGuess();return;}
-  if(KEYDIR[k]){e.preventDefault();if(!down.includes(k))down.push(k);held=KEYDIR[k];queued=KEYDIR[k];return;}
-  if(k===' '){e.preventDefault();if(state==='play'){setAuto(!auto);say(auto?'オート進軍 開始':'オート進軍 解除');}return;}
+  if(KEYDIR[k]){e.preventDefault();pauseFollow();if(!down.includes(k))down.push(k);held=KEYDIR[k];queued=KEYDIR[k];return;}
+  if(k===' '){e.preventDefault();pauseFollow();if(state==='play'){setAuto(!auto);say(auto?'オート進軍 開始':'オート進軍 解除');}return;}
   if(k==='Enter'){if(state!=='play')start();return;}
   if(k==='n'&&state!=='play'&&!e.repeat){fromStart();return;}
   if(k>='1'&&k<='4')setFormation(+k-1);
@@ -1595,6 +1598,37 @@ document.addEventListener('pointerup',e=>{
 });
 document.addEventListener('pointercancel',e=>{if(e.pointerId===stick.id)releaseStick();});
 addEventListener('blur',()=>releaseStick());
+
+/* ---------- マウスを動かした分だけ王様が歩く ---------- */
+var mouse=null,followOn=true; // var：読み込み直後の newGame からも呼べるように
+try{followOn=localStorage.getItem('marchking.follow')!=='0';}catch(e){}
+function pauseFollow(){mouse=null;}
+const mouseUnit=()=>T*Z()*cv.getBoundingClientRect().width/800; // 画面上の1マス分
+function mouseStep(){
+  if(!mouse||!followOn||!steering()||auto)return null;
+  const u=mouseUnit();
+  if(Math.abs(mouse.dx)<u&&Math.abs(mouse.dy)<u)return null;
+  if(Math.abs(mouse.dx)>=Math.abs(mouse.dy)){const s=Math.sign(mouse.dx);mouse.dx-=s*u;return[s,0];}
+  const s=Math.sign(mouse.dy);mouse.dy-=s*u;return[0,s];
+}
+cv.addEventListener('pointermove',e=>{
+  if(e.pointerType!=='mouse')return;
+  if(!followOn||!steering()||auto||(delve&&delve.stuck)){mouse=null;return;} // オート進軍中は、マウスが触れても解除しない
+  const now=performance.now();
+  if(!mouse){mouse={x:e.clientX,y:e.clientY,dx:0,dy:0,t:now};return;}
+  if(now-mouse.t>300)mouse.dx=mouse.dy=0; // 手を止めたら、半端な分は持ち越さない
+  const max=mouseUnit()*4,clamp=n=>Math.max(-max,Math.min(max,n)); // 速く振っても、ためるのは4歩まで
+  mouse.dx=clamp(mouse.dx+e.clientX-mouse.x);mouse.dy=clamp(mouse.dy+e.clientY-mouse.y);
+  mouse.x=e.clientX;mouse.y=e.clientY;mouse.t=now;
+  if(Math.abs(mouse.dx)>=mouseUnit()||Math.abs(mouse.dy)>=mouseUnit())goal=null;
+});
+cv.addEventListener('pointerleave',e=>{if(e.pointerType==='mouse')mouse=null;});
+cv.addEventListener('pointerdown',e=>{if(e.pointerType==='mouse')mouse=null;}); // クリックした場所には、そのまま向かう
+addEventListener('blur',pauseFollow);
+const followBtn=document.getElementById('followBtn');
+const followLabel=()=>{followBtn.textContent='🖱 追随：'+(followOn?'ON':'OFF');};
+followBtn.addEventListener('click',()=>{followOn=!followOn;pauseFollow();followLabel();try{localStorage.setItem('marchking.follow',followOn?'1':'0');}catch(e){}});
+followLabel();
 
 document.querySelectorAll('.fbtn').forEach(b=>b.addEventListener('click',()=>setFormation(+b.dataset.f)));
 document.getElementById('autoBtn').addEventListener('click',()=>{if(state==='play'){setAuto(!auto);say(auto?'オート進軍 開始':'オート進軍 解除');}});
