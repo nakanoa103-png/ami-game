@@ -50,8 +50,9 @@
   #stick{position:fixed;width:96px;height:96px;margin:-48px 0 0 -48px;border:3px solid rgba(255,230,120,.8);border-radius:50%;background:rgba(255,220,90,.15);pointer-events:none;z-index:8;}
   #stick[hidden]{display:none;}
   #stick i{position:absolute;left:28px;top:28px;width:34px;height:34px;border-radius:50%;background:rgba(255,230,120,.85);}
-  /* 指で遊ぶ端末では十字ボタンをやめて、画面を倒して操作する */
-  @media (pointer:coarse){#wrap #pad{display:none;}html,body{touch-action:none;overscroll-behavior:none;}}
+  /* 十字ボタンは出さない（PCはキーボードとクリック、スマホは指を倒して操作） */
+  #wrap #pad{display:none;}
+  @media (pointer:coarse){html,body{touch-action:none;overscroll-behavior:none;}}
   /* 縦向きのスマホ：盤面を縦長にして、大きく見せる */
   @media (orientation:portrait) and (max-width:700px){
     #wrap{padding:4px;}
@@ -67,6 +68,8 @@
     #wrap button{font-size:12px;padding:6px 6px;}
     #wrap #controls button.big{font-size:15px;padding:10px 8px;}
   }
+  /* 遊んでいる最中は、押し間違えるとやり直しになるボタンを出さない */
+  body.playing #startBtn,body.playing #newBtn,body.playing #modeBtn{display:none;}
 </style>
 </head>
 <body>
@@ -1532,6 +1535,7 @@ function drawLives(now){
   g.font='bold 22px sans-serif';g.fillStyle=n?'#fff':'#ffd23e';g.fillText(n?'×'+n:'なし！',x+102+Math.max(m,n)*30,y+29);
 }
 function loop(now){
+  document.body.classList.toggle('playing',state==='play');
   if(helpOpen)lastTick=now; // 説明を読んでいる間は止める
   if(state!=='title'){
     if(now-lastTick>1000)lastTick=now-TICK;
