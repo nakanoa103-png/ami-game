@@ -191,8 +191,8 @@ function controls() {
     msg = g.spellUses>=CONFIG.spellsPerTurn ? 'このターンの魔法は使用済み' : g.white.stock.length ? 'ストックから兵士や魔法を使えます' : '行動を終えたら「'+action+'」へ';
     if (!g.white.army.length && g.white.stock.some(id=>UNITS[id])) msg = 'ストックの白の兵士を押して召喚';
   } else if (g.phase==='attack') {
-    action = selected.size ? '攻撃確定（'+selected.size+'）' : 'ターン終了';
-    alt = '戻る'; label = '攻撃'; msg = '攻撃する兵士を選択　残した兵士は防御できます';
+    action = selected.size ? '攻撃確定（'+selected.size+'）' : '攻撃せず終了';
+    alt = '戻る'; label = '攻撃'; msg = selected.size ? '攻撃する兵士を確認して「攻撃確定」' : '兵士を選ぶか「全員攻撃」を押してください';
   } else {
     label = '防御'; action = g.blocks.size ? '防御確定' : '防御しない';
     const dmg = sumAtk(g.attacks.filter(a => !g.blocks.has(a)));
@@ -201,6 +201,7 @@ function controls() {
   }
   $('message').innerHTML = '<b>'+label+'</b><span>'+msg+'</span>';
   $('go').innerHTML = action+icon('next');
+  document.querySelector('.actions').classList.toggle('attack-unselected',g.phase==='attack' && !busy && selected.size===0);
   $('go').disabled = busy && g.phase!=='over';
   $('secondary').hidden = !alt;
   $('secondary').textContent = alt||'';
