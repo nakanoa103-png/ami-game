@@ -196,12 +196,13 @@ function controls() {
   } else {
     label = '防御'; action = g.blocks.size ? '防御確定' : '防御しない';
     const dmg = sumAtk(g.attacks.filter(a => !g.blocks.has(a)));
-    msg = (focusUnit ? '組み合わせる兵士を選択' : '白の兵士を押して防御　黒を先に選ぶと相手を指定')+'　王 −'+dmg;
+    msg = (focusUnit ? '組み合わせる兵士を選択' : '白の兵士をタップで防御を追加・解除')+'　王 −'+dmg;
     if (focusUnit || g.blocks.size) alt = '割当解除';
   }
   $('message').innerHTML = '<b>'+label+'</b><span>'+msg+'</span>';
   $('go').innerHTML = action+icon('next');
-  document.querySelector('.actions').classList.toggle('attack-unselected',g.phase==='attack' && !busy && selected.size===0);
+  document.querySelector('.actions').classList.toggle('selection-empty',!busy &&
+    (g.phase==='attack' && selected.size===0 || g.phase==='block' && g.blocks.size===0));
   $('go').disabled = busy && g.phase!=='over';
   $('secondary').hidden = !alt;
   $('secondary').textContent = alt||'';
@@ -310,7 +311,7 @@ $('bulk').onclick = () => {
   }
   render();
   if (available.length) $('message').lastChild.textContent =
-    available.length+'体は待機中　兵士を押して解除';
+    available.length+'体は待機中　白の兵士をタップで防御を追加・解除';
 };
 $('go').onclick = () => {
   if (g.phase==='setup') { setupFinish(g); enterTurn(); return; }
