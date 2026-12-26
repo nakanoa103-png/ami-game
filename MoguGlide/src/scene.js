@@ -494,7 +494,31 @@ function buildSpearEnemyMesh(alertTex, searchTex) {
   searchSprite.visible = false;
   root.add(searchSprite);
 
-  return { root, bodyPivot, alertSprite, searchSprite };
+  // 復帰予告リング
+  const respawnMat = new THREE.MeshBasicMaterial({
+    color: 0xff7043,
+    transparent: true,
+    opacity: 0.85,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const respawnRing = new THREE.Mesh(new THREE.RingGeometry(0.45, 0.72, 24), respawnMat);
+  respawnRing.rotation.x = -Math.PI / 2;
+  respawnRing.position.y = 0.08;
+  respawnRing.visible = false;
+  root.add(respawnRing);
+
+  return {
+    root,
+    bodyPivot,
+    alertSprite,
+    searchSprite,
+    respawnRing,
+    mainMat: shellMat,
+    normalColor: 0xe84a3c,
+    normalEmissive: 0x5c140e,
+    normalEmissiveIntensity: 0.16,
+  };
 }
 
 /**
@@ -593,7 +617,107 @@ function buildFluffEnemyMesh(alertTex, searchTex) {
   searchSprite.visible = false;
   root.add(searchSprite);
 
-  return { root, bodyPivot, alertSprite, searchSprite };
+  // 復帰予告リング
+  const respawnMat = new THREE.MeshBasicMaterial({
+    color: 0xab47bc,
+    transparent: true,
+    opacity: 0.85,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const respawnRing = new THREE.Mesh(new THREE.RingGeometry(0.65, 0.98, 24), respawnMat);
+  respawnRing.rotation.x = -Math.PI / 2;
+  respawnRing.position.y = 0.08;
+  respawnRing.visible = false;
+  root.add(respawnRing);
+
+  return {
+    root,
+    bodyPivot,
+    alertSprite,
+    searchSprite,
+    respawnRing,
+    mainMat: fluffMat,
+    normalColor: 0xf4edff,
+    normalEmissive: 0x8f6ed5,
+    normalEmissiveIntensity: 0.08,
+  };
+}
+
+/**
+ * パワー餌（きらめく青い光のクリスタル）
+ */
+function buildPowerPelletMesh() {
+  const group = new THREE.Group();
+  const coreMat = new THREE.MeshStandardMaterial({
+    color: 0x4fc3f7,
+    emissive: 0x0288d1,
+    emissiveIntensity: 0.9,
+    roughness: 0.15,
+    metalness: 0.2,
+  });
+  const core = new THREE.Mesh(new THREE.OctahedronGeometry(0.46, 1), coreMat);
+  core.castShadow = true;
+  group.add(core);
+
+  const ringMat = new THREE.MeshBasicMaterial({
+    color: 0x81d4fa,
+    transparent: true,
+    opacity: 0.65,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const ring = new THREE.Mesh(new THREE.RingGeometry(0.5, 0.68, 22), ringMat);
+  ring.rotation.x = -Math.PI / 2;
+  ring.position.y = -0.35;
+  group.add(ring);
+
+  return { group, core, ring };
+}
+
+/**
+ * ボーナスフルーツ（橋の中央に現れるつやつやの木の実）
+ */
+function buildFruitMesh() {
+  const group = new THREE.Group();
+  const bodyMat = new THREE.MeshStandardMaterial({
+    color: 0xff3b5c,
+    emissive: 0xff1744,
+    emissiveIntensity: 0.24,
+    roughness: 0.28,
+    metalness: 0.08,
+  });
+  const body = new THREE.Mesh(new THREE.SphereGeometry(0.42, 16, 14), bodyMat);
+  body.scale.set(1.06, 0.94, 1.06);
+  body.castShadow = true;
+  group.add(body);
+
+  const stemMat = new THREE.MeshStandardMaterial({ color: 0x6d4c41, roughness: 0.7 });
+  const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.05, 0.28, 6), stemMat);
+  stem.position.set(0, 0.44, 0);
+  stem.rotation.z = 0.22;
+  group.add(stem);
+
+  const leafMat = new THREE.MeshStandardMaterial({ color: 0x4caf50, roughness: 0.5 });
+  const leaf = new THREE.Mesh(new THREE.SphereGeometry(0.18, 10, 8), leafMat);
+  leaf.scale.set(1.4, 0.28, 0.8);
+  leaf.position.set(0.16, 0.46, 0);
+  leaf.rotation.z = 0.35;
+  group.add(leaf);
+
+  const haloMat = new THREE.MeshBasicMaterial({
+    color: 0xffe082,
+    transparent: true,
+    opacity: 0.4,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const halo = new THREE.Mesh(new THREE.RingGeometry(0.54, 0.78, 22), haloMat);
+  halo.rotation.x = -Math.PI / 2;
+  halo.position.y = -0.34;
+  group.add(halo);
+
+  return { group, halo };
 }
 
 /**
@@ -672,6 +796,10 @@ export class GardenScene {
     this._alertTexture = createBadgeSpriteTexture('！', '#ff4d4f', '#ffffff');
     this._searchTexture = createBadgeSpriteTexture('？', '#7e57c2', '#ffffff');
     this.enemyMeshes = new Map();
+    this.pelletMeshes = new Map();
+    this.fruitObj = buildFruitMesh();
+    this.fruitObj.group.visible = false;
+    this.scene.add(this.fruitObj.group);
     this.syncDots(initialDots);
 
     this.resize();
@@ -1096,6 +1224,24 @@ export class GardenScene {
   }
 
   /**
+   * パワー餌を初期化 / リセットする。
+   */
+  syncPowerPellets(pellets) {
+    for (const entry of this.pelletMeshes.values()) {
+      this.scene.remove(entry.group);
+    }
+    this.pelletMeshes.clear();
+
+    for (const p of pellets) {
+      const built = buildPowerPelletMesh();
+      built.group.position.set(p.x, p.y, p.z);
+      built.group.visible = !p.collected;
+      this.scene.add(built.group);
+      this.pelletMeshes.set(p.id, { ...built, baseY: p.y });
+    }
+  }
+
+  /**
    * 敵メッシュ群を初期化 / リセットする。
    */
   syncEnemies(enemies) {
@@ -1118,7 +1264,21 @@ export class GardenScene {
   /**
    * 毎フレームの描画更新
    */
-  update({ time, dt, player, dots, enemies = [], remainingCount, bridgeTargetOpacity, isMoving, moveSpeedRatio, isDashing = false }) {
+  update({
+    time,
+    dt,
+    player,
+    dots,
+    pellets = [],
+    fruit = null,
+    enemies = [],
+    remainingCount,
+    bridgeTargetOpacity,
+    isMoving,
+    moveSpeedRatio,
+    isDashing = false,
+    powerTimer = 0,
+  }) {
     // 1) モグの姿勢とアニメーション
     this.mogu.root.position.set(player.x, player.y, player.z);
     this.mogu.root.rotation.y = player.facingAngle;
@@ -1146,11 +1306,51 @@ export class GardenScene {
     this.mogu.tailPivot.rotation.x = isMoving ? 0.15 + Math.sin(time * 14.0) * 0.1 : Math.sin(time * 3.0) * 0.06;
 
     // 1.5) 敵の描画更新（上下の浮遊は見た目だけで、当たり判定には影響しない）
+    const powerWarning = powerTimer > 0 && powerTimer <= CONFIG.power.warningSec;
+    const flashBlue = powerWarning ? Math.sin(time * 22.0) > 0 : true;
+
     for (const enemy of enemies) {
       const entry = this.enemyMeshes.get(enemy.id);
       if (!entry) continue;
       entry.root.position.set(enemy.x, enemy.y, enemy.z);
       entry.root.rotation.y = enemy.facingAngle;
+
+      if (enemy.aiState === 'eaten') {
+        entry.bodyPivot.visible = false;
+        entry.alertSprite.visible = false;
+        entry.searchSprite.visible = false;
+        entry.respawnRing.visible = false;
+        continue;
+      }
+
+      if (enemy.aiState === 'respawning') {
+        entry.bodyPivot.visible = false;
+        entry.alertSprite.visible = false;
+        entry.searchSprite.visible = false;
+        entry.respawnRing.visible = true;
+        const pulse = 0.8 + Math.sin(time * 16.0) * 0.35;
+        entry.respawnRing.scale.setScalar(pulse);
+        continue;
+      }
+
+      entry.bodyPivot.visible = true;
+      entry.respawnRing.visible = false;
+
+      if (enemy.aiState === 'frightened') {
+        if (flashBlue) {
+          entry.mainMat.color.setHex(0x29b6f6);
+          entry.mainMat.emissive.setHex(0x0277bd);
+          entry.mainMat.emissiveIntensity = 0.42;
+        } else {
+          entry.mainMat.color.setHex(0xffffff);
+          entry.mainMat.emissive.setHex(0xffca28);
+          entry.mainMat.emissiveIntensity = 0.35;
+        }
+      } else {
+        entry.mainMat.color.setHex(entry.normalColor);
+        entry.mainMat.emissive.setHex(entry.normalEmissive);
+        entry.mainMat.emissiveIntensity = entry.normalEmissiveIntensity;
+      }
 
       const phase = enemy.id === 'fluff' ? 1.7 : 0.0;
       const hover = Math.sin(time * enemy.hoverSpeed + phase) * enemy.hoverAmp;
@@ -1165,6 +1365,30 @@ export class GardenScene {
 
       entry.alertSprite.visible = enemy.aiState === 'alert';
       entry.searchSprite.visible = enemy.aiState === 'search';
+    }
+
+    // 1.7) パワー餌アニメーション
+    for (const p of pellets) {
+      const entry = this.pelletMeshes.get(p.id);
+      if (!entry) continue;
+      entry.group.visible = !p.collected;
+      if (!p.collected) {
+        entry.group.position.y = entry.baseY + Math.sin(time * 4.2 + p.x) * 0.1;
+        entry.core.rotation.y = time * 2.4;
+        const s = 0.95 + Math.sin(time * 6.0) * 0.12;
+        entry.ring.scale.setScalar(s);
+      }
+    }
+
+    // 1.8) フルーツアニメーション
+    if (fruit && fruit.active && !fruit.collected) {
+      this.fruitObj.group.visible = true;
+      this.fruitObj.group.position.set(fruit.x, fruit.y + Math.sin(time * 5.0) * 0.12, fruit.z);
+      this.fruitObj.group.rotation.y = time * 1.8;
+      const blink = fruit.timer <= 2.2 ? Math.sin(time * 20.0) > -0.2 : true;
+      this.fruitObj.group.visible = blink;
+    } else {
+      this.fruitObj.group.visible = false;
     }
 
     // 2) 橋の透過（下道を通過するとき頭上を透かす）
@@ -1231,6 +1455,20 @@ export class GardenScene {
     }
 
     this.renderer.render(this.scene, this.camera);
+  }
+
+  /**
+   * ワールド座標を画面上のCSSピクセル座標に投影する（得点ポップアップ用）。
+   */
+  worldToScreen(x, y, z) {
+    const v = new THREE.Vector3(x, y, z);
+    v.project(this.camera);
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    return {
+      x: (v.x * 0.5 + 0.5) * w,
+      y: (-v.y * 0.5 + 0.5) * h,
+    };
   }
 
   /**

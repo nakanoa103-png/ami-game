@@ -367,13 +367,64 @@ export function areOnConnectedSurface(a, b) {
 
 /**
  * 敵とモグの接触判定（浮遊演出の見た目Yではなく、論理座標の水平距離と高さ接続のみで判定）。
+ * bonusRadius > 0 を渡すとパワー中の捕食判定を少し広くできる。
  */
-export function checkEnemyContact(player, enemy) {
+export function checkEnemyContact(player, enemy, bonusRadius = 0) {
+  if (enemy.aiState === 'respawning' || enemy.aiState === 'eaten') return false;
   if (!areOnConnectedSurface(player, enemy)) return false;
   const dx = player.x - enemy.x;
   const dz = player.z - enemy.z;
-  const hitDist = CONFIG.player.hurtRadius + enemy.hitRadius;
+  const hitDist = CONFIG.player.hurtRadius + enemy.hitRadius + bonusRadius;
   return dx * dx + dz * dz <= hitDist * hitDist;
+}
+
+/**
+ * パワー餌の配置を生成する（北東・南西）。
+ */
+export function buildPowerPellets() {
+  return CONFIG.power.pelletPositions.map((p) => ({
+    id: p.id,
+    x: p.x,
+    z: p.z,
+    y: getSurfaceHeight(p.x, p.z, p.layer) + 0.56,
+    layer: p.layer,
+    collected: false,
+  }));
+}
+
+/**
+ * 同一レイヤー上の特別アイテム（パワー餌・フルーツ）の取得判定。
+ */
+export function canCollectSpecialItem(player, item, pickupRadius) {
+  if (!item || item.collected) return false;
+  if (item.layer !== player.layer) return false;
+  const dx = player.x - item.x;
+  const dz = player.z - item.z;
+  return dx * dx + dz * dz <= pickupRadius * pickupRadius;
+}
+
+/**
+ * 敵の復帰地点候補から、プレイヤーから最も離れた安全な場所を選ぶ。
+ */
+export function pickFarthestRespawnPoint(player) {
+  const candidates = [
+    { x: -10, z: -10, layer: LAYER_GROUND },
+    { x: 10, z: -10, layer: LAYER_GROUND },
+    { x: 10, z: 10, layer: LAYER_GROUND },
+    { x: -10, z: 10, layer: LAYER_GROUND },
+    { x: 0, z: -10, layer: LAYER_GROUND },
+    { x: 0, z: 10, layer: LAYER_GROUND },
+  ];
+  let best = candidates[0];
+  let bestDistSq = -1;
+  for (const c of candidates) {
+    const dSq = (c.x - player.x) ** 2 + (c.z - player.z) ** 2;
+    if (dSq > bestDistSq) {
+      bestDistSq = dSq;
+      best = c;
+    }
+  }
+  return { ...best, y: getSurfaceHeight(best.x, best.z, best.layer) };
 }
 
 /**

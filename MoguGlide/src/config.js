@@ -72,10 +72,33 @@ export const CONFIG = {
     },
   },
 
-  // STEP 3 以降で使う取得・捕食の調整用プレースホルダ（未実装）
-  futureStep3: {
-    fruitPickupRadius: 1.15,
-    powerEatRadiusBonus: 0.18,
+  // STEP 3: スコア・パワー餌・フルーツ・復帰
+  scoring: {
+    dotPoints: 10,
+    powerPelletPoints: 50,
+    enemyEatComboPoints: [100, 300, 600, 1000], // 同じパワー効果中の連続捕食
+    fruitPoints: 500,
+    stageClearPoints: 1000,
+  },
+
+  power: {
+    durationSec: 6.0,          // パワー効果時間
+    warningSec: 2.0,           // 終了予告を始める残り時間
+    fleeSpeedMultiplier: 0.72, // 逃げ状態時の敵速度倍率（通常速度に対して）
+    eatRadiusBonus: 0.18,      // パワー中の捕食判定の少し広めのボーナス
+    respawnTelegraphSec: 1.4,  // 効果終了後の敵復帰予告時間
+    pelletPickupRadius: 1.08,  // パワー餌の取得半径
+    pelletPositions: [
+      { id: 'ne', x: 9.1, z: -9.1, layer: 'ground' }, // 北東
+      { id: 'sw', x: -9.1, z: 9.1, layer: 'ground' }, // 南西
+    ],
+  },
+
+  fruit: {
+    triggerCollectedCount: 30, // 30粒回収時に橋の中央へ出現
+    durationSec: 8.0,          // 出現時間
+    pickupRadius: 1.15,        // フルーツ取得半径
+    position: { x: 0, z: 0, layer: 'bridge' }, // 橋の中央
   },
 
   // 光の粒（合計60粒）

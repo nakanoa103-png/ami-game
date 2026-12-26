@@ -13,6 +13,7 @@ import {
   canEnemySeePlayer,
   getFlowerOccluders,
   areOnConnectedSurface,
+  pickFarthestRespawnPoint,
 } from './stage.js';
 
 // 庭園の巡回用ノードグラフ（外周4隅 + 各辺の中央 + 橋の中央）
@@ -96,9 +97,10 @@ function createEnemyInstance(spec, initialTargetNodeId, initialPrevNodeId) {
     layer,
     facingAngle,
 
-    aiState: 'patrol', // 'patrol' | 'alert' | 'chase' | 'search'
+    aiState: 'patrol', // 'patrol' | 'alert' | 'chase' | 'search' | 'frightened' | 'eaten' | 'respawning'
     alertTimer: 0,
     lostTimer: 0,
+    respawnTimer: 0,
     lastSeenX: x,
     lastSeenZ: z,
     lastSeenLayer: layer,
@@ -149,10 +151,101 @@ function moveEnemyToward(enemy, targetX, targetZ, speed, dt) {
 }
 
 /**
+ * パワー餌を食べた瞬間に敵を逃げ状態にする（既に食べられている敵はそのまま）。
+ */
+export function frightenEnemy(enemy) {
+  if (enemy.aiState === 'eaten' || enemy.aiState === 'respawning') return;
+  enemy.aiState = 'frightened';
+  enemy.alertTimer = 0;
+  enemy.lostTimer = 0;
+}
+
+/**
+ * パワー効果中に敵を食べたときの処理。
+ */
+export function markEnemyEaten(enemy) {
+  enemy.aiState = 'eaten';
+  enemy.alertTimer = 0;
+  enemy.lostTimer = 0;
+  enemy.respawnTimer = 0;
+}
+
+/**
+ * パワー効果終了時の復帰処理。
+ * - eaten の敵はモグから離れた安全な場所で予告表示してから復帰
+ * - frightened の敵は巡回へ戻る
+ */
+export function endPowerForEnemy(enemy, player) {
+  if (enemy.aiState === 'eaten') {
+    const spot = pickFarthestRespawnPoint(player);
+    enemy.x = spot.x;
+    enemy.z = spot.z;
+    enemy.y = spot.y;
+    enemy.layer = spot.layer;
+    enemy.aiState = 'respawning';
+    enemy.respawnTimer = CONFIG.power.respawnTelegraphSec;
+    const nearest = findNearestNode(enemy.x, enemy.z);
+    enemy.prevNodeId = null;
+    enemy.targetNodeId = nearest.id;
+  } else if (enemy.aiState === 'frightened') {
+    enemy.aiState = 'patrol';
+    const nearest = findNearestNode(enemy.x, enemy.z);
+    enemy.prevNodeId = null;
+    enemy.targetNodeId = nearest.id;
+  }
+}
+
+/**
  * 敵1体のAIを1フレーム進める。
  */
 export function updateEnemy(enemy, player, dt, occluders = getFlowerOccluders(), rng = Math.random) {
+  if (enemy.aiState === 'eaten') {
+    return;
+  }
+
+  if (enemy.aiState === 'respawning') {
+    enemy.respawnTimer -= dt;
+    if (enemy.respawnTimer <= 0) {
+      enemy.respawnTimer = 0;
+      enemy.aiState = 'patrol';
+    }
+    return;
+  }
+
   const speed = CONFIG.player.moveSpeed * enemy.speedMultiplier;
+
+  // 逃げ状態：モグから遠ざかる方向へ移動（コーナーで詰まらないようノードも併用）
+  if (enemy.aiState === 'frightened') {
+    const fleeSpeed = speed * CONFIG.power.fleeSpeedMultiplier;
+    const dx = enemy.x - player.x;
+    const dz = enemy.z - player.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist > 0.05) {
+      const fx = enemy.x + (dx / dist) * 4.5;
+      const fz = enemy.z + (dz / dist) * 4.5;
+      const beforeX = enemy.x;
+      const beforeZ = enemy.z;
+      moveEnemyToward(enemy, fx, fz, fleeSpeed, dt);
+      // もし壁に当たってあまり動けなければ、モグから遠い巡回ノードへ逃げる
+      if (Math.hypot(enemy.x - beforeX, enemy.z - beforeZ) < fleeSpeed * dt * 0.25) {
+        let bestNode = null;
+        let bestD = -1;
+        for (const key of ['NW', 'N', 'NE', 'E', 'SE', 'S', 'SW', 'W']) {
+          const n = NODES[key];
+          const nd = (n.x - player.x) ** 2 + (n.z - player.z) ** 2;
+          if (nd > bestD) {
+            bestD = nd;
+            bestNode = n;
+          }
+        }
+        if (bestNode) {
+          moveEnemyToward(enemy, bestNode.x, bestNode.z, fleeSpeed, dt);
+        }
+      }
+    }
+    return;
+  }
+
   const canSee = canEnemySeePlayer(enemy, player, occluders);
 
   // ワタの実の巡回中レーンゆらぎ（中央固定を避ける）

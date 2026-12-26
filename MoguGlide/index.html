@@ -34,9 +34,16 @@
 
     <!-- プレイ中HUD（道を隠さないよう四隅・上下端にコンパクト配置） -->
     <header id="hud-top" class="hud-layer">
-      <div class="hud-badge hud-title-badge">
-        <span class="badge-icon" aria-hidden="true">🌿</span>
-        <span class="badge-text">空とぶモグの光の庭</span>
+      <div class="hud-left-group">
+        <div class="hud-badge hud-score-badge" aria-label="スコア">
+          <span class="score-label">SCORE</span>
+          <span id="score-value" class="score-value">0</span>
+        </div>
+        <button id="ranking-button" type="button" class="hud-badge hud-hi-badge" aria-label="HI-SCORE TOP10を表示">
+          <span class="badge-icon" aria-hidden="true">🏆</span>
+          <span class="score-label">HI</span>
+          <span id="hi-score-value" class="score-value">0</span>
+        </button>
       </div>
 
       <div id="dots-badge" class="hud-badge hud-counter" role="status" aria-live="polite">
@@ -46,6 +53,19 @@
         <span class="counter-unit">粒</span>
       </div>
     </header>
+
+    <!-- パワー残り時間バー（効果中のみ上部中央に表示） -->
+    <div id="power-hud" class="power-hud hidden" role="status" aria-live="polite">
+      <span class="power-icon" aria-hidden="true">⭐</span>
+      <span class="power-label">パワー</span>
+      <span id="power-time" class="power-time">6.0s</span>
+      <span class="power-bar-wrap" aria-hidden="true">
+        <span id="power-bar" class="power-bar"></span>
+      </span>
+    </div>
+
+    <!-- スコアポップアップコンテナ -->
+    <div id="score-popups" class="score-popups" aria-hidden="true"></div>
 
     <!-- 下部のダッシュボタンと控えめな操作案内 -->
     <footer id="hud-bottom" class="hud-layer">
@@ -78,9 +98,14 @@
         <h1 id="clear-title">クリア！</h1>
         <p class="overlay-desc">光の粒を 60 粒すべて集めました！</p>
         <div class="overlay-stat">
+          <span>合計スコア</span>
+          <strong id="clear-score">0 点</strong>
+        </div>
+        <div class="overlay-stat is-sub">
           <span>クリアタイム</span>
           <strong id="clear-time">0.0 秒</strong>
         </div>
+        <div id="clear-ranking-slot" class="result-ranking"></div>
         <button id="retry-button" type="button" class="primary-button">もう一度あそぶ</button>
       </div>
     </section>
@@ -92,10 +117,26 @@
         <h1 id="gameover-title">つかまっちゃった…</h1>
         <p id="gameover-desc" class="overlay-desc">種の精に見つかってしまいました。</p>
         <div class="overlay-stat">
+          <span>合計スコア</span>
+          <strong id="gameover-score">0 点</strong>
+        </div>
+        <div class="overlay-stat is-sub">
           <span>のこりの粒</span>
           <strong id="gameover-remaining">60 粒</strong>
         </div>
+        <div id="gameover-ranking-slot" class="result-ranking"></div>
         <button id="gameover-retry-button" type="button" class="primary-button is-retry">もう一度あそぶ</button>
+      </div>
+    </section>
+
+    <!-- HI-SCORE TOP10 モーダル -->
+    <section id="ranking-overlay" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="ranking-title">
+      <div class="overlay-card">
+        <div class="overlay-sparkle" aria-hidden="true">🏆</div>
+        <h1 id="ranking-title">HI-SCORE TOP10</h1>
+        <div id="modal-ranking-slot" class="result-ranking"></div>
+        <p id="storage-warning" class="storage-warning hidden">この環境では記録を保存できません（今回のみ表示）</p>
+        <button id="ranking-close-button" type="button" class="primary-button">とじる</button>
       </div>
     </section>
 
