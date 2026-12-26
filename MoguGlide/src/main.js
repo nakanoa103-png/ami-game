@@ -23,6 +23,15 @@ import {
   markEnemyEaten,
   endPowerForEnemy,
 } from './enemies.js';
+import {
+  createBoomerangState,
+  getBoomerangStatusLabel,
+  tryPickupBoomerang,
+  throwBoomerang,
+  updateBoomerang,
+  BOOM_STATE_READY,
+  BOOM_STATE_FLYING,
+} from './boomerang.js';
 import { ScoreStore } from './scoreStore.js';
 import { GardenScene } from './scene.js';
 import { InputController } from './controls.js';
@@ -90,6 +99,17 @@ function bootstrap() {
   const dashBadgeEl = document.getElementById('dash-badge');
   const dashStatusEl = document.getElementById('dash-status');
   const dashBarEl = document.getElementById('dash-bar');
+  const boomBadgeEl = document.getElementById('boomerang-badge');
+  const boomStatusEl = document.getElementById('boomerang-status');
+  const pcModeSwitchEl = document.getElementById('pc-mode-switch');
+  const modeButtons = pcModeSwitchEl
+    ? Array.from(pcModeSwitchEl.querySelectorAll('.mode-btn'))
+    : [];
+  const touchModeSwitchEl = document.getElementById('touch-mode-switch');
+  const touchModeButtons = touchModeSwitchEl
+    ? Array.from(touchModeSwitchEl.querySelectorAll('[data-touch-mode]'))
+    : [];
+  const tiltResetButtonEl = document.getElementById('tilt-reset-button');
 
   const clearOverlayEl = document.getElementById('clear-overlay');
   const clearScoreEl = document.getElementById('clear-score');
@@ -118,10 +138,12 @@ function bootstrap() {
 
   const flowerOccluders = getFlowerOccluders();
   const scoreStore = new ScoreStore();
+  const forceBoomerangSpawn = new URLSearchParams(window.location.search).get('boomerang') === '1';
 
   let dots = buildDotLayout();
   let pellets = buildPowerPellets();
   let enemies = createStage1Enemies();
+  let boomerang = createBoomerangState({ forceSpawn: forceBoomerangSpawn });
   let remainingCount = dots.length;
   let score = 0;
   let elapsedSec = 0;
@@ -169,7 +191,33 @@ function bootstrap() {
     return;
   }
 
-  const input = new InputController(canvas, joystickElements);
+  function syncModeButtons(pcMode, touchMode) {
+    for (const btn of modeButtons) {
+      const active = btn.dataset.mode === pcMode;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    }
+    for (const btn of touchModeButtons) {
+      const active = btn.dataset.touchMode === touchMode;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    }
+    if (tiltResetButtonEl) {
+      tiltResetButtonEl.classList.toggle('hidden', touchMode !== 'tilt');
+    }
+  }
+
+  function updateBoomerangHud() {
+    if (!boomBadgeEl || !boomStatusEl) return;
+    boomStatusEl.textContent = getBoomerangStatusLabel(boomerang);
+    boomBadgeEl.classList.toggle('is-none', boomerang.status === 'none');
+    boomBadgeEl.classList.toggle('is-ready', boomerang.status === BOOM_STATE_READY);
+    boomBadgeEl.classList.toggle('is-flying', boomerang.status === BOOM_STATE_FLYING);
+  }
+
+  const input = new InputController(canvas, joystickElements, (pcMode, touchMode) => {
+    syncModeButtons(pcMode, touchMode);
+  });
 
   function spawnScorePopup(text, x, y, z) {
     if (!scorePopupsEl) return;
@@ -282,6 +330,7 @@ function bootstrap() {
     dots = buildDotLayout();
     pellets = buildPowerPellets();
     enemies = createStage1Enemies();
+    boomerang = createBoomerangState({ forceSpawn: forceBoomerangSpawn });
     remainingCount = dots.length;
     score = 0;
     elapsedSec = 0;
@@ -315,6 +364,7 @@ function bootstrap() {
     updateHud(false);
     updatePowerHud();
     updateDashHud();
+    updateBoomerangHud();
   }
 
   retryButtonEl.addEventListener('click', () => resetGame());
@@ -326,6 +376,42 @@ function bootstrap() {
     e.stopPropagation();
     input.triggerButtonDash();
   });
+  if (boomBadgeEl) {
+    boomBadgeEl.addEventListener('pointerdown', (e) => {
+      e.stopPropagation();
+      input.triggerButtonThrow();
+    });
+  }
+  if (pcModeSwitchEl) {
+    pcModeSwitchEl.addEventListener('pointerdown', (e) => e.stopPropagation());
+    pcModeSwitchEl.addEventListener('pointerup', (e) => e.stopPropagation());
+    for (const btn of modeButtons) {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        input.setPcMode(btn.dataset.mode);
+      });
+    }
+  }
+  if (touchModeSwitchEl) {
+    touchModeSwitchEl.addEventListener('pointerdown', (e) => e.stopPropagation());
+    touchModeSwitchEl.addEventListener('pointerup', (e) => e.stopPropagation());
+    for (const btn of touchModeButtons) {
+      btn.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        const res = await input.setTouchControlMode(btn.dataset.touchMode);
+        if (!res.ok) {
+          spawnScorePopup(res.reason, player.x, player.y + 1.0, player.z);
+        }
+      });
+    }
+  }
+  if (tiltResetButtonEl) {
+    tiltResetButtonEl.addEventListener('click', (e) => {
+      e.stopPropagation();
+      input.recalibrateTilt();
+      spawnScorePopup('基準をリセット', player.x, player.y + 0.8, player.z);
+    });
+  }
   window.addEventListener('resize', () => scene.resize());
   window.addEventListener('orientationchange', () => {
     setTimeout(() => scene.resize(), 120);
@@ -334,6 +420,7 @@ function bootstrap() {
   updateHud(false);
   updatePowerHud();
   updateDashHud();
+  updateBoomerangHud();
 
   // 確認用（読み取り専用の最小デバッグフック）
   window.__MOGU_DEBUG__ = {
@@ -346,6 +433,11 @@ function bootstrap() {
       powerTimer: Number(powerTimer.toFixed(2)),
       eatComboCount,
       fruitActive: fruit.active && !fruit.collected,
+      boomerang: {
+        status: boomerang.status,
+        phase: boomerang.phase,
+        pickupActive: boomerang.pickup.active && !boomerang.pickup.collected,
+      },
       scoreRegistered,
       topScoresCount: scoreStore.getTopScores().length,
       player: { ...player },
@@ -363,8 +455,8 @@ function bootstrap() {
   let lastTime = performance.now();
   let visualTime = 0;
 
-  function stepPlayerAndCheck(moveX, moveZ) {
-    const resolved = resolvePlayerMove(player, moveX, moveZ, CONFIG.player.wallRadius);
+  function stepPlayerAndCheck(moveX, moveZ, wallSlide = false) {
+    const resolved = resolvePlayerMove(player, moveX, moveZ, CONFIG.player.wallRadius, { wallSlide });
     player.x = resolved.x;
     player.z = resolved.z;
     player.y = resolved.y;
@@ -390,6 +482,14 @@ function bootstrap() {
           spawnScorePopup('🍎 フルーツ出現!', fruit.x, fruit.y, fruit.z);
         }
       }
+    }
+
+    // 最後のドットを取得した瞬間にクリアを確定（同一サブステップでの接触死亡を防ぐ）
+    if (remainingCount <= 0) {
+      if (collectedAny) {
+        updateHud(true);
+      }
+      return { cleared: true, hitEnemy: null };
     }
 
     // 2) パワー餌回収（50点・6秒・連続捕食数リセット）
@@ -418,30 +518,39 @@ function bootstrap() {
       spawnScorePopup(`+${CONFIG.scoring.fruitPoints}`, fruit.x, fruit.y, fruit.z);
     }
 
+    // 3.5) 木の葉のブーメラン取得（レア装備・無得点）
+    if (tryPickupBoomerang(boomerang, player)) {
+      scene.spawnPickupBurst(player.x, player.y + 0.5, player.z);
+      spawnScorePopup('🍃 ブーメラン入手!', player.x, player.y + 0.7, player.z);
+      updateBoomerangHud();
+    }
+
     if (collectedAny) {
       updateHud(true);
     }
 
-    // 4) 敵との接触判定（パワー効果中は反撃して食べる！）
+    // 4) 敵との接触判定（パワー効果中は反撃して食べる！効果中に死亡させない）
     const isPowered = powerTimer > 0;
     const bonusRadius = isPowered ? CONFIG.power.eatRadiusBonus : 0;
     for (const enemy of enemies) {
       if (checkEnemyContact(player, enemy, bonusRadius)) {
-        if (isPowered && enemy.aiState === 'frightened') {
-          const table = CONFIG.scoring.enemyEatComboPoints;
-          const pts = table[Math.min(eatComboCount, table.length - 1)];
-          eatComboCount += 1;
-          score += pts;
-          markEnemyEaten(enemy);
-          scene.spawnPickupBurst(enemy.x, enemy.y + 0.4, enemy.z);
-          spawnScorePopup(`+${pts}`, enemy.x, enemy.y + 0.5, enemy.z);
-          updateHud(true);
+        if (isPowered) {
+          if (enemy.aiState !== 'eaten' && enemy.aiState !== 'respawning') {
+            const table = CONFIG.scoring.enemyEatComboPoints;
+            const pts = table[Math.min(eatComboCount, table.length - 1)];
+            eatComboCount += 1;
+            score += pts;
+            markEnemyEaten(enemy);
+            scene.spawnPickupBurst(enemy.x, enemy.y + 0.4, enemy.z);
+            spawnScorePopup(`+${pts}`, enemy.x, enemy.y + 0.5, enemy.z);
+            updateHud(true);
+          }
         } else if (enemy.aiState !== 'eaten' && enemy.aiState !== 'respawning') {
-          return enemy;
+          return { cleared: false, hitEnemy: enemy };
         }
       }
     }
-    return null;
+    return { cleared: false, hitEnemy: null };
   }
 
   function tick(now) {
@@ -476,6 +585,14 @@ function bootstrap() {
         if (fruit.timer <= 0) {
           fruit.timer = 0;
           fruit.active = false;
+        }
+      }
+
+      // ブーメラン投擲入力の消費（未入手・飛行中は完全に無視）
+      const throwReq = input.consumeThrowRequest(player, scene);
+      if (throwReq) {
+        if (throwBoomerang(boomerang, player, throwReq.dirX, throwReq.dirZ)) {
+          updateBoomerangHud();
         }
       }
 
@@ -526,9 +643,19 @@ function bootstrap() {
         }
       }
 
-      // 敵AIを更新
+      // 敵AIを更新（現在のパワー状態を渡し、効果中の復帰は逃走状態にする）
+      const isPoweredNow = powerTimer > 0;
       for (const enemy of enemies) {
-        updateEnemy(enemy, player, dt, flowerOccluders);
+        updateEnemy(enemy, player, dt, flowerOccluders, Math.random, isPoweredNow);
+      }
+
+      // ブーメラン飛行更新（往復どちらも同じ高さの敵を2秒足止め、手元に戻ったら即再投擲可）
+      const boomRes = updateBoomerang(boomerang, player, enemies, dt);
+      if (boomRes.returned) {
+        updateBoomerangHud();
+      }
+      for (const stunnedEnemy of boomRes.hitEnemies) {
+        scene.spawnPickupBurst(stunnedEnemy.x, stunnedEnemy.y + 0.5, stunnedEnemy.z);
       }
 
       // サブステップ移動
@@ -537,16 +664,24 @@ function bootstrap() {
       const sx = totalMoveX / steps;
       const sz = totalMoveZ / steps;
 
+      let clearedNow = false;
       let hitEnemy = null;
       for (let i = 0; i < steps; i++) {
-        hitEnemy = stepPlayerAndCheck(sx, sz);
-        if (hitEnemy) break;
+        const res = stepPlayerAndCheck(sx, sz, !isDashing);
+        if (res.cleared) {
+          clearedNow = true;
+          break;
+        }
+        if (res.hitEnemy) {
+          hitEnemy = res.hitEnemy;
+          break;
+        }
       }
 
-      if (hitEnemy) {
-        triggerGameOver(hitEnemy);
-      } else if (remainingCount <= 0) {
+      if (clearedNow || remainingCount <= 0) {
         finishGameClear();
+      } else if (hitEnemy) {
+        triggerGameOver(hitEnemy);
       }
 
       updateDashHud();
@@ -562,6 +697,7 @@ function bootstrap() {
       dots,
       pellets,
       fruit,
+      boomerang,
       enemies,
       remainingCount,
       bridgeTargetOpacity,

@@ -508,12 +508,23 @@ function buildSpearEnemyMesh(alertTex, searchTex) {
   respawnRing.visible = false;
   root.add(respawnRing);
 
+  // ブーメラン足止めリング（頭上で回る星）
+  const stunRing = new THREE.Mesh(
+    new THREE.TorusGeometry(0.46, 0.06, 8, 18),
+    new THREE.MeshBasicMaterial({ color: 0xffeb3b })
+  );
+  stunRing.rotation.x = Math.PI / 2;
+  stunRing.position.y = 1.38;
+  stunRing.visible = false;
+  root.add(stunRing);
+
   return {
     root,
     bodyPivot,
     alertSprite,
     searchSprite,
     respawnRing,
+    stunRing,
     mainMat: shellMat,
     normalColor: 0xe84a3c,
     normalEmissive: 0x5c140e,
@@ -631,17 +642,81 @@ function buildFluffEnemyMesh(alertTex, searchTex) {
   respawnRing.visible = false;
   root.add(respawnRing);
 
+  // ブーメラン足止めリング
+  const stunRing = new THREE.Mesh(
+    new THREE.TorusGeometry(0.76, 0.075, 8, 22),
+    new THREE.MeshBasicMaterial({ color: 0xffeb3b })
+  );
+  stunRing.rotation.x = Math.PI / 2;
+  stunRing.position.y = 1.95;
+  stunRing.visible = false;
+  root.add(stunRing);
+
   return {
     root,
     bodyPivot,
     alertSprite,
     searchSprite,
     respawnRing,
+    stunRing,
     mainMat: fluffMat,
     normalColor: 0xf4edff,
     normalEmissive: 0x8f6ed5,
     normalEmissiveIntensity: 0.08,
   };
+}
+
+/**
+ * 木の葉のブーメラン（V字リーフ型）
+ */
+function buildLeafBoomerangMesh(isPickup = false) {
+  const group = new THREE.Group();
+  const leafMat = new THREE.MeshStandardMaterial({
+    color: 0x55c946,
+    emissive: 0x2e7d32,
+    emissiveIntensity: isPickup ? 0.45 : 0.25,
+    roughness: 0.35,
+    metalness: 0.08,
+  });
+  const veinMat = new THREE.MeshStandardMaterial({ color: 0xe6ffb8, roughness: 0.4 });
+
+  // 2枚の葉ブレードをV字に組む
+  const bladeGeo = new THREE.SphereGeometry(0.32, 12, 8);
+  const left = new THREE.Mesh(bladeGeo, leafMat);
+  left.scale.set(1.55, 0.2, 0.55);
+  left.position.set(-0.28, 0, -0.14);
+  left.rotation.y = -0.58;
+  left.castShadow = true;
+  group.add(left);
+
+  const right = new THREE.Mesh(bladeGeo, leafMat);
+  right.scale.set(1.55, 0.2, 0.55);
+  right.position.set(0.28, 0, -0.14);
+  right.rotation.y = 0.58;
+  right.castShadow = true;
+  group.add(right);
+
+  const center = new THREE.Mesh(new THREE.SphereGeometry(0.14, 10, 8), veinMat);
+  center.scale.set(1.1, 0.35, 1.1);
+  center.position.set(0, 0.02, 0.06);
+  group.add(center);
+
+  if (isPickup) {
+    const halo = new THREE.Mesh(
+      new THREE.RingGeometry(0.5, 0.72, 22),
+      new THREE.MeshBasicMaterial({
+        color: 0xb9f6ca,
+        transparent: true,
+        opacity: 0.65,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    halo.rotation.x = -Math.PI / 2;
+    halo.position.y = -0.35;
+    group.add(halo);
+  }
+  return group;
 }
 
 /**
@@ -800,6 +875,12 @@ export class GardenScene {
     this.fruitObj = buildFruitMesh();
     this.fruitObj.group.visible = false;
     this.scene.add(this.fruitObj.group);
+    this.boomPickupMesh = buildLeafBoomerangMesh(true);
+    this.boomPickupMesh.visible = false;
+    this.scene.add(this.boomPickupMesh);
+    this.boomFlyMesh = buildLeafBoomerangMesh(false);
+    this.boomFlyMesh.visible = false;
+    this.scene.add(this.boomFlyMesh);
     this.syncDots(initialDots);
 
     this.resize();
@@ -1271,6 +1352,7 @@ export class GardenScene {
     dots,
     pellets = [],
     fruit = null,
+    boomerang = null,
     enemies = [],
     remainingCount,
     bridgeTargetOpacity,
@@ -1320,6 +1402,7 @@ export class GardenScene {
         entry.alertSprite.visible = false;
         entry.searchSprite.visible = false;
         entry.respawnRing.visible = false;
+        if (entry.stunRing) entry.stunRing.visible = false;
         continue;
       }
 
@@ -1328,6 +1411,7 @@ export class GardenScene {
         entry.alertSprite.visible = false;
         entry.searchSprite.visible = false;
         entry.respawnRing.visible = true;
+        if (entry.stunRing) entry.stunRing.visible = false;
         const pulse = 0.8 + Math.sin(time * 16.0) * 0.35;
         entry.respawnRing.scale.setScalar(pulse);
         continue;
@@ -1335,6 +1419,17 @@ export class GardenScene {
 
       entry.bodyPivot.visible = true;
       entry.respawnRing.visible = false;
+
+      if (entry.stunRing) {
+        const stunned = (enemy.stunTimer || 0) > 0;
+        entry.stunRing.visible = stunned;
+        if (stunned) {
+          entry.stunRing.rotation.z = time * 10.0;
+          entry.bodyPivot.rotation.z = Math.sin(time * 22.0) * 0.14;
+        } else {
+          entry.bodyPivot.rotation.z = 0;
+        }
+      }
 
       if (enemy.aiState === 'frightened') {
         if (flashBlue) {
@@ -1389,6 +1484,27 @@ export class GardenScene {
       this.fruitObj.group.visible = blink;
     } else {
       this.fruitObj.group.visible = false;
+    }
+
+    // 1.9) ブーメラン描画（取得前ドロップ & 飛行中）
+    if (boomerang && boomerang.pickup && boomerang.pickup.active && !boomerang.pickup.collected) {
+      this.boomPickupMesh.visible = true;
+      this.boomPickupMesh.position.set(
+        boomerang.pickup.x,
+        boomerang.pickup.y + Math.sin(time * 4.5) * 0.12,
+        boomerang.pickup.z
+      );
+      this.boomPickupMesh.rotation.y = time * 2.6;
+    } else {
+      this.boomPickupMesh.visible = false;
+    }
+
+    if (boomerang && boomerang.status === 'flying') {
+      this.boomFlyMesh.visible = true;
+      this.boomFlyMesh.position.set(boomerang.x, boomerang.y, boomerang.z);
+      this.boomFlyMesh.rotation.y = boomerang.spinAngle;
+    } else {
+      this.boomFlyMesh.visible = false;
     }
 
     // 2) 橋の透過（下道を通過するとき頭上を透かす）

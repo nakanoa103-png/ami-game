@@ -24,6 +24,7 @@ export const CONFIG = {
     hurtRadius: 0.38,        // 敵との接触判定用半径（スマホですれ違いやすく調整、大型の中央封鎖は維持）
     moveSpeed: 7.4,          // 通常移動速度 (units/sec)
     turnLerp: 16.0,          // 向き回転の滑らかさ
+    cornerSlideMinDot: 0.12, // 通常移動で斜め入力が壁に当たった際、壁際滑走を保つ最小接線成分
   },
 
   // ダッシュ
@@ -70,6 +71,51 @@ export const CONFIG = {
       hoverAmp: 0.14,
       hoverSpeed: 2.3,
     },
+    // STEP 5 登場予定の2タイプ（STEP 4 ではロジックを用意してテスト検証のみ行う）
+    speeder: {
+      id: 'speeder',
+      name: 'ハヤテの実',
+      behavior: 'speeder',     // 高速型（急旋回が苦手）
+      speedMultiplier: 1.25,
+      wallRadius: 0.40,
+      hitRadius: 0.34,
+      maxTurnRateRadPerSec: 1.85,
+      spawn: { x: -10.0, z: -6.0, layer: 'ground', facingAngle: Math.PI },
+      hoverAmp: 0.06,
+      hoverSpeed: 5.2,
+    },
+    ambusher: {
+      id: 'ambusher',
+      name: 'ヨミの実',
+      behavior: 'ambusher',    // 先回り型（合流地点を狙う）
+      speedMultiplier: 0.60,
+      wallRadius: 0.50,
+      hitRadius: 0.42,
+      leadDistance: 4.2,       // モグの進行方向先を狙う距離
+      spawn: { x: 0.0, z: -10.0, layer: 'ground', facingAngle: 0 },
+      hoverAmp: 0.12,
+      hoverSpeed: 2.6,
+    },
+  },
+
+  // STEP 4: 木の葉のブーメラン（レア装備）
+  boomerang: {
+    spawnChance: 0.35,          // 下道での出現率（テスト時は URL ?boomerang=1 または forceSpawnForTest で確定）
+    forceSpawnForTest: false,
+    pickupPos: { x: 0, z: 3.5, layer: 'ground' },
+    pickupRadius: 1.05,
+    speed: 19.0,                // 往復速度
+    maxRange: 9.2,              // 往路の最大射程
+    catchRadius: 0.95,          // 復路でモグが手元に受け取る距離
+    hitRadius: 0.65,            // 敵への命中半径（敵の hitRadius を加算）
+    stunDurationSec: 2.0,       // 足止め時間（命中自体は0点）
+    maxFlightSubstep: 0.25,     // すり抜け防止用サブステップ
+  },
+
+  // STEP 4: 傾き操作（スマホ選択式）
+  tilt: {
+    deadzoneDeg: 5,             // ニュートラル付近のデッドゾーン（度）
+    fullTiltDeg: 22,            // この傾き角度で最高速度
   },
 
   // STEP 3: スコア・パワー餌・フルーツ・復帰
@@ -117,8 +163,13 @@ export const CONFIG = {
     fadeSpeed: 8.5,          // 不透明度補間速度
   },
 
-  // 操作（スマホドラッグ & フリック/ボタンダッシュ / PCマウス & 左クリックダッシュ）
+  // 操作（スマホドラッグ & フリック/ボタンダッシュ / PCドラッグ or カーソル追従）
   controls: {
+    // PC操作方式の初期設定と保存キー（TOP10とは別キー）
+    pcDefaultMode: 'drag',
+    pcControlModeStorageKey: 'moguglide_pc_control_mode_v1',
+
+    // スマホ用ドラッグ感度
     touchDeadzonePx: 5,         // ドラッグ開始のデッドゾーン（反応をキビキビさせる）
     touchFullSpeedRadiusPx: 24, // この距離のドラッグで100%最高速度に到達
     touchMaxRadiusPx: 46,       // 基準リングの最大半径（超えたら基準点が追従）
@@ -126,8 +177,20 @@ export const CONFIG = {
     flickMinDistPx: 28,         // フリックダッシュの最小スワイプ距離
     flickMaxDurationMs: 230,    // フリック判定の上限時間（短い素早い払いのみ反応）
     flickMinSpeedPxPerMs: 0.72, // フリック判定の最低速度
-    mouseStopRadius: 0.45,      // PCマウス時、モグにこの距離まで近づいたら停止
+
+    // PC用ドラッグ感度
+    pcDragDeadzonePx: 6,        // PCマウスドラッグのデッドゾーン
+    pcDragFullSpeedRadiusPx: 26,// この距離で100%最高速度
+    pcDragMaxRadiusPx: 48,      // 基準リングの最大半径（超えたら基準点追従）
+    pcDragMinSpeedRatio: 0.45,  // デッドゾーン直後の最低速度比
+    pcFlickMinDistPx: 26,       // PCマウスフリック＆リリースの最小距離
+    pcFlickMaxDurationMs: 220,  // PCマウスフリックの上限時間
+    pcFlickMinSpeedPxPerMs: 0.78, // PCマウスフリックの最低速度
+
+    // PCカーソル追従
+    mouseStopRadius: 0.45,      // PCカーソル追従時、モグにこの距離まで近づいたら停止
     mouseFullSpeedRadius: 1.35, // この距離以上で最大速度
+    mouseMoveCancelThresholdPx: 6, // ダッシュ後に再追従を開始する最小マウス移動量
   },
 
   // 固定カメラ（斜め上から庭全体を見渡す）

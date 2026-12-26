@@ -93,7 +93,7 @@ function isInsideAnyRect(x, z, rects) {
  * - 'ground' レイヤー上では下道から橋に飛び乗らない。
  * - 外周と橋の端（x = ±bridgeEndX, |z| <= bridgeHalfWidth）でのみ滑らかに遷移する。
  */
-export function resolvePlayerMove(state, moveX, moveZ, radius = CONFIG.player.wallRadius) {
+function resolveSingleMove(state, moveX, moveZ, radius) {
   const bridgeMaxZ = S.bridgeHalfWidth - radius;
   const rampEndX = S.bridgeEndX; // 8.4
 
@@ -191,6 +191,55 @@ export function resolvePlayerMove(state, moveX, moveZ, radius = CONFIG.player.wa
     y: getSurfaceHeight(x, z, layer),
     layer,
   };
+}
+
+/**
+ * 公開移動解決関数。
+ * options.wallSlide === true（通常移動時）では、斜め入力が壁で片軸だけ止められた場合に
+ * 接線方向へ滑らかに速度を維持して移動する（真正面押し時は停止、ダッシュ時は直進ルール維持）。
+ */
+export function resolvePlayerMove(
+  state,
+  moveX,
+  moveZ,
+  radius = CONFIG.player.wallRadius,
+  options = {}
+) {
+  const base = resolveSingleMove(state, moveX, moveZ, radius);
+  if (!options.wallSlide) {
+    return base;
+  }
+
+  const reqLen = Math.hypot(moveX, moveZ);
+  if (reqLen < 1e-5) return base;
+
+  const actualX = base.x - state.x;
+  const actualZ = base.z - state.z;
+  const actualLen = Math.hypot(actualX, actualZ);
+
+  // 十分に進めていればそのまま返す
+  if (actualLen >= reqLen * 0.92) {
+    return base;
+  }
+
+  const minDot = CONFIG.player.cornerSlideMinDot;
+  const blockedX = Math.abs(moveX) > 1e-5 && Math.abs(actualX) < Math.abs(moveX) * 0.9;
+  const blockedZ = Math.abs(moveZ) > 1e-5 && Math.abs(actualZ) < Math.abs(moveZ) * 0.9;
+
+  let slideCand = null;
+  if (blockedZ && !blockedX && Math.abs(moveX) >= reqLen * minDot) {
+    slideCand = resolveSingleMove(state, Math.sign(moveX) * reqLen, 0, radius);
+  } else if (blockedX && !blockedZ && Math.abs(moveZ) >= reqLen * minDot) {
+    slideCand = resolveSingleMove(state, 0, Math.sign(moveZ) * reqLen, radius);
+  }
+
+  if (slideCand) {
+    const slideLen = Math.hypot(slideCand.x - state.x, slideCand.z - state.z);
+    if (slideLen > actualLen + 1e-5) {
+      return slideCand;
+    }
+  }
+  return base;
 }
 
 /**

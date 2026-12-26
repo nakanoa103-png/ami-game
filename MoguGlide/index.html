@@ -67,20 +67,40 @@
     <!-- スコアポップアップコンテナ -->
     <div id="score-popups" class="score-popups" aria-hidden="true"></div>
 
-    <!-- 下部のダッシュボタンと控えめな操作案内 -->
+    <!-- 下部のダッシュボタン・PC操作方式切替と控えめな操作案内 -->
     <footer id="hud-bottom" class="hud-layer">
-      <button id="dash-badge" type="button" class="hud-badge dash-badge is-ready" aria-label="ダッシュする">
-        <span class="dash-icon" aria-hidden="true">💨</span>
-        <span class="dash-label">ダッシュ</span>
-        <span id="dash-status" class="dash-status">OK</span>
-        <span class="dash-bar-wrap" aria-hidden="true">
-          <span id="dash-bar" class="dash-bar"></span>
-        </span>
-      </button>
+      <div class="bottom-actions">
+        <button id="dash-badge" type="button" class="hud-badge dash-badge is-ready" aria-label="ダッシュする">
+          <span class="dash-icon" aria-hidden="true">💨</span>
+          <span class="dash-label">ダッシュ</span>
+          <span id="dash-status" class="dash-status">OK</span>
+          <span class="dash-bar-wrap" aria-hidden="true">
+            <span id="dash-bar" class="dash-bar"></span>
+          </span>
+        </button>
+
+        <button id="boomerang-badge" type="button" class="hud-badge boom-badge is-none" aria-label="木の葉のブーメラン状態">
+          <span class="boom-icon" aria-hidden="true">🍃</span>
+          <span id="boomerang-status" class="boom-status">未入手</span>
+        </button>
+
+        <div id="pc-mode-switch" class="pc-mode-switch" role="group" aria-label="PC操作方式切替">
+          <button type="button" class="mode-btn is-active" data-mode="drag" aria-pressed="true">ドラッグ</button>
+          <button type="button" class="mode-btn" data-mode="follow" aria-pressed="false">カーソル追従</button>
+        </div>
+
+        <div id="touch-mode-switch" class="touch-mode-switch" role="group" aria-label="スマホ操作方式切替">
+          <button type="button" class="touch-mode-btn is-active" data-touch-mode="drag" aria-pressed="true">ドラッグ</button>
+          <button type="button" class="touch-mode-btn" data-touch-mode="tilt" aria-pressed="false">傾き</button>
+          <button id="tilt-reset-button" type="button" class="touch-mode-btn tilt-reset-btn hidden">基準</button>
+        </div>
+      </div>
 
       <div id="control-hint" class="control-hint">
-        <span class="hint-touch">ドラッグで移動 ／ ボタン or フリックでダッシュ</span>
-        <span class="hint-mouse">カーソルへ移動・左クリックでダッシュ</span>
+        <span class="hint-touch hint-touch-drag">ドラッグ移動 ／ フリックでダッシュ ／ タップで投擲</span>
+        <span class="hint-touch hint-touch-tilt">傾けて移動 ／ タップでダッシュ ／ 🍃で投擲</span>
+        <span class="hint-mouse hint-mouse-drag">左ドラッグ移動 ／ 右クリックで投擲 ／ フリック・Spaceでダッシュ</span>
+        <span class="hint-mouse hint-mouse-follow">カーソル移動 ／ 左クリックでダッシュ ／ 右クリックで投擲</span>
       </div>
     </footer>
 

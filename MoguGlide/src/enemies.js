@@ -101,6 +101,7 @@ function createEnemyInstance(spec, initialTargetNodeId, initialPrevNodeId) {
     alertTimer: 0,
     lostTimer: 0,
     respawnTimer: 0,
+    stunTimer: 0,
     lastSeenX: x,
     lastSeenZ: z,
     lastSeenLayer: layer,
@@ -123,6 +124,24 @@ export function createStage1Enemies() {
   fluff.laneOffset = 0.38;
   fluff.laneOffsetTarget = 0.38;
   return [spear, fluff];
+}
+
+/**
+ * STEP 5 登場予定：高速型（ハヤテの実、速度1.25・急旋回が苦手）
+ */
+export function createSpeederEnemy() {
+  const e = createEnemyInstance(CONFIG.enemies.speeder, 'NW', 'W');
+  e.maxTurnRateRadPerSec = CONFIG.enemies.speeder.maxTurnRateRadPerSec;
+  return e;
+}
+
+/**
+ * STEP 5 登場予定：先回り型（ヨミの実、速度0.60・合流地点を狙う）
+ */
+export function createAmbusherEnemy() {
+  const e = createEnemyInstance(CONFIG.enemies.ambusher, 'S', 'N');
+  e.leadDistance = CONFIG.enemies.ambusher.leadDistance;
+  return e;
 }
 
 /**
@@ -197,8 +216,16 @@ export function endPowerForEnemy(enemy, player) {
 
 /**
  * 敵1体のAIを1フレーム進める。
+ * isPowered が true の間に復帰予告が終了した場合は、逃走状態（frightened）で復帰させる。
  */
-export function updateEnemy(enemy, player, dt, occluders = getFlowerOccluders(), rng = Math.random) {
+export function updateEnemy(
+  enemy,
+  player,
+  dt,
+  occluders = getFlowerOccluders(),
+  rng = Math.random,
+  isPowered = false
+) {
   if (enemy.aiState === 'eaten') {
     return;
   }
@@ -207,12 +234,53 @@ export function updateEnemy(enemy, player, dt, occluders = getFlowerOccluders(),
     enemy.respawnTimer -= dt;
     if (enemy.respawnTimer <= 0) {
       enemy.respawnTimer = 0;
-      enemy.aiState = 'patrol';
+      enemy.aiState = isPowered ? 'frightened' : 'patrol';
     }
     return;
   }
 
+  // 足止め中（ブーメラン命中）：その場で停止するが、通常時の接触死亡は有効のまま
+  if (enemy.stunTimer > 0) {
+    enemy.stunTimer = Math.max(0, enemy.stunTimer - dt);
+    return;
+  }
+
   const speed = CONFIG.player.moveSpeed * enemy.speedMultiplier;
+
+  // STEP 5 向け：高速型（速度1.25・急旋回が苦手）
+  if (enemy.behavior === 'speeder') {
+    const canSee = canEnemySeePlayer(enemy, player, occluders);
+    const tx = canSee ? player.x : (getNodeById(enemy.targetNodeId)?.x ?? enemy.x);
+    const tz = canSee ? player.z : (getNodeById(enemy.targetNodeId)?.z ?? enemy.z);
+    if (!canSee && Math.hypot(tx - enemy.x, tz - enemy.z) < 0.85) {
+      const targetNode = getNodeById(enemy.targetNodeId) || findNearestNode(enemy.x, enemy.z);
+      const next = chooseNextPatrolNode(enemy, targetNode, rng);
+      enemy.prevNodeId = enemy.targetNodeId;
+      enemy.targetNodeId = next.id;
+    }
+    const desiredAngle = Math.atan2(tx - enemy.x, tz - enemy.z);
+    let diff = ((desiredAngle - enemy.facingAngle + Math.PI) % (Math.PI * 2)) - Math.PI;
+    if (diff < -Math.PI) diff += Math.PI * 2;
+    const maxTurn = (enemy.maxTurnRateRadPerSec || 1.85) * dt;
+    enemy.facingAngle += Math.max(-maxTurn, Math.min(maxTurn, diff));
+    const mx = Math.sin(enemy.facingAngle) * speed * dt;
+    const mz = Math.cos(enemy.facingAngle) * speed * dt;
+    const resolved = resolvePlayerMove(enemy, mx, mz, enemy.wallRadius);
+    enemy.x = resolved.x;
+    enemy.z = resolved.z;
+    enemy.y = resolved.y;
+    enemy.layer = resolved.layer;
+    return;
+  }
+
+  // STEP 5 向け：先回り型（速度0.60・モグの進行方向先の合流地点を狙う）
+  if (enemy.behavior === 'ambusher') {
+    const lead = enemy.leadDistance || 4.2;
+    const aimX = player.x + Math.sin(player.facingAngle || 0) * lead;
+    const aimZ = player.z + Math.cos(player.facingAngle || 0) * lead;
+    moveEnemyToward(enemy, aimX, aimZ, speed, dt);
+    return;
+  }
 
   // 逃げ状態：モグから遠ざかる方向へ移動（コーナーで詰まらないようノードも併用）
   if (enemy.aiState === 'frightened') {
