@@ -66,10 +66,37 @@ export class InputController {
     this.pendingDash = null;
   }
 
+  /**
+   * 画面のダッシュボタンが押されたときに進行方向（停止中は向き方向）へダッシュを予約する。
+   */
+  triggerButtonDash() {
+    if (!this.enabled) return;
+    if (this.touchPointerId !== null && this.touchStrength > 0.05) {
+      this.pendingDash = { mode: 'dir', dirX: this.touchDirX, dirZ: this.touchDirZ };
+      return;
+    }
+    let kx = 0;
+    let kz = 0;
+    if (this.keys.has('ArrowLeft') || this.keys.has('KeyA')) kx -= 1;
+    if (this.keys.has('ArrowRight') || this.keys.has('KeyD')) kx += 1;
+    if (this.keys.has('ArrowUp') || this.keys.has('KeyW')) kz -= 1;
+    if (this.keys.has('ArrowDown') || this.keys.has('KeyS')) kz += 1;
+    if (kx !== 0 || kz !== 0) {
+      const len = Math.hypot(kx, kz);
+      this.pendingDash = { mode: 'dir', dirX: kx / len, dirZ: kz / len };
+      return;
+    }
+    this.pendingDash = { mode: 'facing' };
+  }
+
   consumeDashRequest(player, scene) {
     const req = this.pendingDash;
     this.pendingDash = null;
     if (!req) return null;
+
+    if (req.mode === 'facing') {
+      return { dirX: Math.sin(player.facingAngle), dirZ: Math.cos(player.facingAngle) };
+    }
 
     if (req.mode === 'cursor') {
       const hit = scene.projectPointerToWorldPlane(req.clientX, req.clientY, player.y);
@@ -225,7 +252,9 @@ export class InputController {
       }
 
       const maxR = CONFIG.controls.touchMaxRadiusPx;
+      const fullR = CONFIG.controls.touchFullSpeedRadiusPx;
       const dead = CONFIG.controls.touchDeadzonePx;
+      const minRatio = CONFIG.controls.touchMinSpeedRatio;
 
       let dx = e.clientX - this.anchorX;
       let dy = e.clientY - this.anchorY;
@@ -252,7 +281,8 @@ export class InputController {
       } else {
         this.touchDirX = dx / dist;
         this.touchDirZ = dy / dist;
-        this.touchStrength = Math.min(1, (dist - dead) / Math.max(1, maxR - dead));
+        const t = Math.min(1, (dist - dead) / Math.max(1, fullR - dead));
+        this.touchStrength = minRatio + (1 - minRatio) * t;
       }
 
       this._updateJoystickUI(true);

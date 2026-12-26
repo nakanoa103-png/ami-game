@@ -155,6 +155,10 @@ function bootstrap() {
 
   retryButtonEl.addEventListener('click', () => resetGame());
   gameoverRetryButtonEl.addEventListener('click', () => resetGame());
+  dashBadgeEl.addEventListener('pointerdown', (e) => {
+    e.stopPropagation();
+    input.triggerButtonDash();
+  });
   window.addEventListener('resize', () => scene.resize());
   window.addEventListener('orientationchange', () => {
     setTimeout(() => scene.resize(), 120);
@@ -240,6 +244,7 @@ function bootstrap() {
         dash.dirX = dashReq.dirX;
         dash.dirZ = dashReq.dirZ;
         player.facingAngle = Math.atan2(dash.dirX, dash.dirZ);
+        scene.spawnPickupBurst(player.x, player.y + 0.18, player.z);
       }
 
       // 移動量計算

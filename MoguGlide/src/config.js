@@ -21,9 +21,9 @@ export const CONFIG = {
   player: {
     wallRadius: 0.56,        // 壁判定用半径（維持）
     dotPickupRadius: 1.00,   // 光の粒の回収半径（中心間距離、0.92 → 1.00 に拡張）
-    hurtRadius: 0.45,        // 敵との接触判定用半径（見た目より少し小さめ）
+    hurtRadius: 0.38,        // 敵との接触判定用半径（スマホですれ違いやすく調整、大型の中央封鎖は維持）
     moveSpeed: 7.4,          // 通常移動速度 (units/sec)
-    turnLerp: 14.0,          // 向き回転の滑らかさ
+    turnLerp: 16.0,          // 向き回転の滑らかさ
   },
 
   // ダッシュ
@@ -94,13 +94,15 @@ export const CONFIG = {
     fadeSpeed: 8.5,          // 不透明度補間速度
   },
 
-  // 操作（スマホドラッグ & フリックダッシュ / PCマウス & 左クリックダッシュ）
+  // 操作（スマホドラッグ & フリック/ボタンダッシュ / PCマウス & 左クリックダッシュ）
   controls: {
-    touchDeadzonePx: 8,         // ドラッグ開始のデッドゾーン
-    touchMaxRadiusPx: 54,       // 基準リングの最大半径（超えたら基準点が追従）
-    flickMinDistPx: 30,         // フリックダッシュの最小スワイプ距離
-    flickMaxDurationMs: 220,    // フリック判定の上限時間（短い素早い払いのみ反応）
-    flickMinSpeedPxPerMs: 0.85, // フリック判定の最低速度（通常の移動開始で誤爆しにくくする）
+    touchDeadzonePx: 5,         // ドラッグ開始のデッドゾーン（反応をキビキビさせる）
+    touchFullSpeedRadiusPx: 24, // この距離のドラッグで100%最高速度に到達
+    touchMaxRadiusPx: 46,       // 基準リングの最大半径（超えたら基準点が追従）
+    touchMinSpeedRatio: 0.42,   // デッドゾーン直後の最低速度比（もっさり感解消）
+    flickMinDistPx: 28,         // フリックダッシュの最小スワイプ距離
+    flickMaxDurationMs: 230,    // フリック判定の上限時間（短い素早い払いのみ反応）
+    flickMinSpeedPxPerMs: 0.72, // フリック判定の最低速度
     mouseStopRadius: 0.45,      // PCマウス時、モグにこの距離まで近づいたら停止
     mouseFullSpeedRadius: 1.35, // この距離以上で最大速度
   },

@@ -78,12 +78,21 @@ body {
 }
 
 .dash-badge {
-  padding: 5px 12px;
-  gap: 6px;
-  font-size: 12px;
+  pointer-events: auto;
+  appearance: none;
+  font-family: inherit;
+  cursor: pointer;
+  touch-action: manipulation;
+  padding: 8px 16px;
+  gap: 7px;
+  font-size: 13px;
   font-weight: 700;
   color: var(--text-sub);
-  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  transition: transform 0.1s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.dash-badge:active {
+  transform: scale(0.95);
 }
 
 .dash-badge.is-ready {

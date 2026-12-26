@@ -131,8 +131,18 @@ export function resolvePlayerMove(state, moveX, moveZ, radius = CONFIG.player.wa
     const inWestMouth = state.x <= -rampEndX + 0.05;
     const inEastMouth = state.x >= rampEndX - 0.05;
 
-    const movingIntoWestRamp = inRampZ && inWestMouth && x > westThreshold && x < 0 && moveX > 0;
-    const movingIntoEastRamp = inRampZ && inEastMouth && x < eastThreshold && x > 0 && moveX < 0;
+    // 坂の入口の角で少しだけズレている場合、内側へ押しているときだけ滑らかに中央寄りへ逃がす
+    const nearRampAssistZ = Math.abs(state.z) <= bridgeMaxZ + 0.58;
+    const pushingIntoWest = inWestMouth && state.x >= -S.ringCenterX - 1.2 && moveX > 0.001 && Math.abs(moveX) >= Math.abs(moveZ) * 0.45;
+    const pushingIntoEast = inEastMouth && state.x <= S.ringCenterX + 1.2 && moveX < -0.001 && Math.abs(moveX) >= Math.abs(moveZ) * 0.45;
+    if (!inRampZ && nearRampAssistZ && (pushingIntoWest || pushingIntoEast)) {
+      const nudge = Math.min(Math.abs(moveX) * 0.85, Math.abs(z) - bridgeMaxZ + 0.04);
+      z -= Math.sign(z) * nudge;
+    }
+
+    const inRampZNow = Math.abs(z) <= bridgeMaxZ;
+    const movingIntoWestRamp = inRampZNow && inWestMouth && x > westThreshold && x < 0 && moveX > 0;
+    const movingIntoEastRamp = inRampZNow && inEastMouth && x < eastThreshold && x > 0 && moveX < 0;
 
     if (movingIntoWestRamp || movingIntoEastRamp) {
       // x が ±rampEndX を超えるまで地面高さ0のまま開口部を進み、超えたら橋レイヤーへ切替
@@ -145,7 +155,7 @@ export function resolvePlayerMove(state, moveX, moveZ, radius = CONFIG.player.wa
     } else {
       const rects = getGroundWalkRects(radius);
       // 坂の開口部の延長（±8.96〜±8.4）も地面から自然に出入りできるようにする
-      const rectsWithMouth = inRampZ
+      const rectsWithMouth = inRampZNow
         ? [
             ...rects,
             { minX: westThreshold - 0.1, maxX: -rampEndX + 0.02, minZ: -bridgeMaxZ, maxZ: bridgeMaxZ },
@@ -164,7 +174,7 @@ export function resolvePlayerMove(state, moveX, moveZ, radius = CONFIG.player.wa
         }
         x = best.x;
         z = best.z;
-      } else if (inRampZ && (inWestMouth || inEastMouth)) {
+      } else if (inRampZNow && (inWestMouth || inEastMouth)) {
         // 開口部の中で ±8.4 をまたいだら橋レイヤーへ
         if (x > -rampEndX && x < 0 && inWestMouth) {
           layer = LAYER_BRIDGE;

@@ -47,19 +47,19 @@
       </div>
     </header>
 
-    <!-- 下部のダッシュ状態と控えめな操作案内 -->
+    <!-- 下部のダッシュボタンと控えめな操作案内 -->
     <footer id="hud-bottom" class="hud-layer">
-      <div id="dash-badge" class="hud-badge dash-badge is-ready" role="status" aria-live="polite">
+      <button id="dash-badge" type="button" class="hud-badge dash-badge is-ready" aria-label="ダッシュする">
         <span class="dash-icon" aria-hidden="true">💨</span>
         <span class="dash-label">ダッシュ</span>
         <span id="dash-status" class="dash-status">OK</span>
         <span class="dash-bar-wrap" aria-hidden="true">
           <span id="dash-bar" class="dash-bar"></span>
         </span>
-      </div>
+      </button>
 
       <div id="control-hint" class="control-hint">
-        <span class="hint-touch">ドラッグ移動・素早いフリックでダッシュ</span>
+        <span class="hint-touch">ドラッグで移動 ／ ボタン or フリックでダッシュ</span>
         <span class="hint-mouse">カーソルへ移動・左クリックでダッシュ</span>
       </div>
     </footer>
