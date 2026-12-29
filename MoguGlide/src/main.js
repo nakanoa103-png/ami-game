@@ -90,6 +90,7 @@ function renderRankingTable(container, entries, currentEntryId = null) {
 function bootstrap() {
   const canvas = document.getElementById('game-canvas');
   const stageValueEl = document.getElementById('stage-value');
+  const livesValueEl = document.getElementById('lives-value');
   const scoreValueEl = document.getElementById('score-value');
   const hiScoreValueEl = document.getElementById('hi-score-value');
   const rankingButtonEl = document.getElementById('ranking-button');
@@ -102,6 +103,8 @@ function bootstrap() {
   const dashBadgeEl = document.getElementById('dash-badge');
   const dashStatusEl = document.getElementById('dash-status');
   const dashBarEl = document.getElementById('dash-bar');
+  const jumpBadgeEl = document.getElementById('jump-badge');
+  const jumpStatusEl = document.getElementById('jump-status');
   const boomBadgeEl = document.getElementById('boomerang-badge');
   const boomStatusEl = document.getElementById('boomerang-status');
   const pcModeSwitchEl = document.getElementById('pc-mode-switch');
@@ -166,6 +169,8 @@ function bootstrap() {
     carryReady: false,
   });
   let remainingCount = dots.length;
+  let lives = CONFIG.player.startingLives;
+  let invulnTimer = 0;
   let score = 0;
   let elapsedSec = 0;
   let state = 'playing'; // 'playing' | 'stageclear' | 'clear' | 'gameover'
@@ -201,6 +206,11 @@ function bootstrap() {
     dirX: 0,
     dirZ: -1,
     buffered: null, // { dirX, dirZ, fromFollowClick, clientX, clientY }
+  };
+  const jump = {
+    activeTimer: 0,
+    cooldownTimer: 0,
+    height: 0,
   };
   let currentAimTarget = null;
 
@@ -259,6 +269,9 @@ function bootstrap() {
   let pulseTimer = null;
   function updateHud(didCollect = false) {
     if (stageValueEl) stageValueEl.textContent = `${currentStage}/${totalStages}面`;
+    if (livesValueEl) {
+      livesValueEl.textContent = lives > 0 ? '♥'.repeat(lives) : '—';
+    }
     dotsRemainingEl.textContent = String(remainingCount);
     scoreValueEl.textContent = score.toLocaleString();
     hiScoreValueEl.textContent = Math.max(score, scoreStore.getBestScore()).toLocaleString();
@@ -285,6 +298,22 @@ function bootstrap() {
     } else {
       powerHudEl.classList.add('hidden');
       powerHudEl.classList.remove('is-warning');
+    }
+  }
+
+  function updateJumpHud() {
+    if (!jumpBadgeEl || !jumpStatusEl) return;
+    if (jump.activeTimer > 0) {
+      jumpBadgeEl.classList.add('is-active');
+      jumpBadgeEl.classList.remove('is-cooling');
+      jumpStatusEl.textContent = '滞空!';
+    } else if (jump.cooldownTimer > 0) {
+      jumpBadgeEl.classList.remove('is-active');
+      jumpBadgeEl.classList.add('is-cooling');
+      jumpStatusEl.textContent = `${jump.cooldownTimer.toFixed(1)}s`;
+    } else {
+      jumpBadgeEl.classList.remove('is-active', 'is-cooling');
+      jumpStatusEl.textContent = 'ジャンプ';
     }
   }
 
@@ -349,13 +378,57 @@ function bootstrap() {
     clearOverlayEl.classList.remove('hidden');
   }
 
+  function respawnAfterHit() {
+    // やられた時点のドット・得点・パワー餌・フルーツ・ブーメラン保持状態をそのまま残し、
+    // 自機をスタート地点へ、敵を初期位置へ戻して無敵付きで再開する。
+    player.x = CONFIG.stage.startPos.x;
+    player.z = CONFIG.stage.startPos.z;
+    player.layer = CONFIG.stage.startPos.layer;
+    player.y = getSurfaceHeight(player.x, player.z, player.layer);
+    player.facingAngle = CONFIG.stage.startPos.facingAngle;
+
+    enemies = createEnemiesForStage(currentStage);
+    scene.syncEnemies(enemies);
+
+    if (boomerang.status === BOOM_STATE_FLYING) {
+      boomerang.status = BOOM_STATE_READY;
+      boomerang.phase = 'outbound';
+    }
+
+    powerTimer = 0;
+    eatComboCount = 0;
+    dash.activeTimer = 0;
+    dash.cooldownTimer = 0;
+    dash.buffered = null;
+    jump.activeTimer = 0;
+    jump.cooldownTimer = 0;
+    jump.height = 0;
+    invulnTimer = CONFIG.player.respawnInvulnSec;
+    currentAimTarget = null;
+    input.resetAll();
+
+    updateHud(false);
+    updatePowerHud();
+    updateDashHud();
+    updateJumpHud();
+    updateBoomerangHud();
+    spawnScorePopup(`のこり ${lives} 体！`, player.x, player.y + 0.9, player.z);
+  }
+
   function triggerGameOver(enemy) {
     if (state !== 'playing') return;
+    lives = Math.max(0, lives - 1);
+    if (lives > 0) {
+      respawnAfterHit();
+      return;
+    }
+
     state = 'gameover';
     dash.buffered = null;
     currentAimTarget = null;
     input.setEnabled(false);
     const top = registerScoreOnce();
+    updateHud(false);
     gameoverDescEl.textContent = `${enemy.name}につかまってしまいました。`;
     gameoverScoreEl.textContent = `${score.toLocaleString()} 点`;
     gameoverRemainingEl.textContent = `${remainingCount} 粒`;
@@ -392,9 +465,11 @@ function bootstrap() {
     if (!keepScore) {
       score = 0;
       elapsedSec = 0;
+      lives = CONFIG.player.startingLives;
       scoreRegistered = false;
       lastRegisteredEntryId = null;
     }
+    invulnTimer = 0;
     state = 'playing';
 
     powerTimer = 0;
@@ -418,6 +493,9 @@ function bootstrap() {
     dash.activeTimer = 0;
     dash.cooldownTimer = 0;
     dash.buffered = null;
+    jump.activeTimer = 0;
+    jump.cooldownTimer = 0;
+    jump.height = 0;
     currentAimTarget = null;
 
     scene.syncFlowersForStage(currentStage);
@@ -432,6 +510,7 @@ function bootstrap() {
     updateHud(false);
     updatePowerHud();
     updateDashHud();
+    updateJumpHud();
     updateBoomerangHud();
   }
 
@@ -458,6 +537,13 @@ function bootstrap() {
     e.stopPropagation();
     input.triggerButtonDash();
   });
+  if (jumpBadgeEl) {
+    jumpBadgeEl.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      input.triggerButtonJump();
+    });
+  }
   if (boomBadgeEl) {
     boomBadgeEl.addEventListener('pointerdown', (e) => {
       e.preventDefault();
@@ -511,6 +597,7 @@ function bootstrap() {
   updateHud(false);
   updatePowerHud();
   updateDashHud();
+  updateJumpHud();
   updateBoomerangHud();
 
   // 確認用（読み取り専用の最小デバッグフック）
@@ -519,6 +606,9 @@ function bootstrap() {
       state,
       stage: currentStage,
       totalStages,
+      lives,
+      invulnTimer: Number(invulnTimer.toFixed(2)),
+      jumpHeight: Number(jump.height.toFixed(2)),
       score,
       hiScore: scoreStore.getBestScore(),
       remainingCount,
@@ -628,8 +718,10 @@ function bootstrap() {
       updateHud(true);
     }
 
-    // 4) 敵との接触判定（パワー効果中は反撃して食べる！効果中に死亡させない）
+    // 4) 敵との接触判定（パワー効果中は反撃して食べる！復帰無敵中・ジャンプ滞空回避中は接触しない）
     const isPowered = powerTimer > 0;
+    const isDodgingByJump = jump.height >= CONFIG.jump.dodgeHeightThreshold;
+    const isInvuln = invulnTimer > 0;
     const bonusRadius = isPowered ? CONFIG.power.eatRadiusBonus : 0;
     for (const enemy of enemies) {
       if (checkEnemyContact(player, enemy, bonusRadius)) {
@@ -644,7 +736,7 @@ function bootstrap() {
             spawnScorePopup(`+${pts}`, enemy.x, enemy.y + 0.5, enemy.z);
             updateHud(true);
           }
-        } else if (enemy.aiState !== 'eaten' && enemy.aiState !== 'respawning') {
+        } else if (!isInvuln && !isDodgingByJump && enemy.aiState !== 'eaten' && enemy.aiState !== 'respawning') {
           return { cleared: false, hitEnemy: enemy };
         }
       }
@@ -699,6 +791,32 @@ function bootstrap() {
           currentAimTarget = null;
           updateBoomerangHud();
         }
+      }
+
+      if (invulnTimer > 0) {
+        invulnTimer = Math.max(0, invulnTimer - dt);
+      }
+
+      // ジャンプ入力・滞空更新（突進してくる敵を飛び越えて回避できる）
+      if (jump.activeTimer <= 0 && jump.cooldownTimer > 0) {
+        jump.cooldownTimer = Math.max(0, jump.cooldownTimer - dt);
+      }
+      if (input.consumeJumpRequest() && jump.activeTimer <= 0 && jump.cooldownTimer <= 0) {
+        jump.activeTimer = CONFIG.jump.durationSec;
+        scene.spawnPickupBurst(player.x, player.y + 0.12, player.z);
+      }
+      if (jump.activeTimer > 0) {
+        jump.activeTimer -= dt;
+        if (jump.activeTimer <= 0) {
+          jump.activeTimer = 0;
+          jump.height = 0;
+          jump.cooldownTimer = CONFIG.jump.cooldownSec;
+        } else {
+          const progress = 1 - jump.activeTimer / CONFIG.jump.durationSec;
+          jump.height = Math.sin(progress * Math.PI) * CONFIG.jump.height;
+        }
+      } else {
+        jump.height = 0;
       }
 
       // クールダウン更新（先に減算してから先行入力をチェック）
@@ -819,6 +937,7 @@ function bootstrap() {
       }
 
       updateDashHud();
+      updateJumpHud();
     }
 
     const occlusion = getBridgeOcclusionFactor(player.x, player.z, player.layer);
@@ -839,6 +958,8 @@ function bootstrap() {
       isMoving,
       moveSpeedRatio,
       isDashing,
+      jumpHeight: jump.height,
+      invulnTimer,
       powerTimer,
     });
   }

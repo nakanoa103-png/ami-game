@@ -19,12 +19,22 @@ export const CONFIG = {
 
   // プレイヤー（モグ）— 用途別に半径を分離管理
   player: {
+    startingLives: 3,        // 初期残機数（やられた時はドット等を引き継いでスタート地点から再開）
+    respawnInvulnSec: 2.2,   // 復帰後の無敵時間
     wallRadius: 0.56,        // 壁判定用半径（維持）
     dotPickupRadius: 1.35,   // 光の粒の回収半径（道の端を走っても拾いやすく拡張）
     hurtRadius: 0.38,        // 敵との接触判定用半径（スマホですれ違いやすく調整、大型の中央封鎖は維持）
     moveSpeed: 7.4,          // 通常移動速度 (units/sec)
     turnLerp: 16.0,          // 向き回転の滑らかさ
     cornerSlideMinDot: 0.12, // 通常移動で斜め入力が壁に当たった際、壁際滑走を保つ最小接線成分
+  },
+
+  // ジャンプ（突進してくる敵を飛び越えて回避できる）
+  jump: {
+    durationSec: 0.58,       // 滞空時間
+    height: 1.75,            // 最大ジャンプ高さ（視覚）
+    dodgeHeightThreshold: 0.55, // この高さ以上なら地上の敵を飛び越えて回避
+    cooldownSec: 1.2,        // 再使用までの待ち時間
   },
 
   // ダッシュ
@@ -76,15 +86,17 @@ export const CONFIG = {
     speeder: {
       id: 'speeder',
       name: 'ハヤテの実',
-      behavior: 'speeder',     // 高速型（急旋回は減速が必要）
-      speedMultiplier: 1.25,
+      behavior: 'speeder',     // 高速型（直線突進は速いが、飛び越えられるとそのまま通り過ぎる）
+      speedMultiplier: 1.18,
       wallRadius: 0.40,
       hitRadius: 0.34,
       maxTurnRateRadPerSec: 2.0,
       cornerTurnBoost: 1.45,     // 減速中に旋回しやすくなる倍率
-      minCornerSpeedRatio: 0.42, // 急カーブ時の最低速度比（1.25×0.42 = 0.525倍）
+      minCornerSpeedRatio: 0.42, // 急カーブ時の最低速度比
       brakeStartAngleDeg: 18,    // この角度差から減速開始
       brakeFullAngleDeg: 95,     // この角度差以上で最大減速
+      chargeLockDist: 5.8,       // この距離以内で正面にいると直線突進をロック
+      chargeLockDurationSec: 0.65, // ロック後まっすぐ突進する時間（ジャンプ回避が気持ちよく決まる）
       spawn: { x: -10.0, z: -6.0, layer: 'ground', facingAngle: Math.PI },
       hoverAmp: 0.06,
       hoverSpeed: 5.2,

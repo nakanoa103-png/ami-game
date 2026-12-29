@@ -106,6 +106,10 @@ function createEnemyInstance(spec, initialTargetNodeId, initialPrevNodeId) {
     lastSeenX: x,
     lastSeenZ: z,
     lastSeenLayer: layer,
+    // 高速型の直線突進ロック用
+    chargeLockTimer: 0,
+    chargeDirX: 0,
+    chargeDirZ: 0,
 
     // 巡回用
     prevNodeId: initialPrevNodeId,
@@ -275,9 +279,43 @@ export function updateEnemy(
 
   const speed = CONFIG.player.moveSpeed * enemy.speedMultiplier;
 
-  // STEP 5 向け：高速型（直線は1.25倍で速いが、急カーブではスピードを落とさないと曲がれない）
+  // STEP 5 向け：高速型（直線は速いが急カーブでは減速。近づくと直線突進をロックし、ジャンプや横回避で通り過ぎる）
   if (enemy.behavior === 'speeder') {
+    const spec = CONFIG.enemies.speeder;
+
+    // 突進ロック中はそのまま真っすぐ突進する（ジャンプで飛び越すと気持ちよく避けられる）
+    if (enemy.chargeLockTimer > 0) {
+      enemy.chargeLockTimer = Math.max(0, enemy.chargeLockTimer - dt);
+      const prevX = enemy.x;
+      const prevZ = enemy.z;
+      const resolved = resolvePlayerMove(
+        enemy,
+        enemy.chargeDirX * speed * dt,
+        enemy.chargeDirZ * speed * dt,
+        enemy.wallRadius
+      );
+      enemy.x = resolved.x;
+      enemy.z = resolved.z;
+      enemy.y = resolved.y;
+      enemy.layer = resolved.layer;
+      enemy.currentSpeedRatio = 1.0;
+      if (Math.hypot(enemy.x - prevX, enemy.z - prevZ) < speed * dt * 0.25) {
+        enemy.chargeLockTimer = 0;
+      }
+      return;
+    }
+
     const canSee = canEnemySeePlayer(enemy, player, occluders);
+    const distToPlayer = Math.hypot(player.x - enemy.x, player.z - enemy.z);
+    if (canSee && distToPlayer <= spec.chargeLockDist && distToPlayer > 0.2) {
+      enemy.chargeDirX = (player.x - enemy.x) / distToPlayer;
+      enemy.chargeDirZ = (player.z - enemy.z) / distToPlayer;
+      enemy.facingAngle = Math.atan2(enemy.chargeDirX, enemy.chargeDirZ);
+      enemy.chargeLockTimer = spec.chargeLockDurationSec;
+      enemy.currentSpeedRatio = 1.0;
+      return;
+    }
+
     const tx = canSee ? player.x : (getNodeById(enemy.targetNodeId)?.x ?? enemy.x);
     const tz = canSee ? player.z : (getNodeById(enemy.targetNodeId)?.z ?? enemy.z);
     if (!canSee && Math.hypot(tx - enemy.x, tz - enemy.z) < 0.85) {
@@ -287,7 +325,6 @@ export function updateEnemy(
       enemy.targetNodeId = next.id;
     }
 
-    const spec = CONFIG.enemies.speeder;
     const desiredAngle = Math.atan2(tx - enemy.x, tz - enemy.z);
     let diff = ((desiredAngle - enemy.facingAngle + Math.PI) % (Math.PI * 2)) - Math.PI;
     if (diff < -Math.PI) diff += Math.PI * 2;

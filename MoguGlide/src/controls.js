@@ -81,6 +81,7 @@ export class InputController {
 
     // 要求キュー
     this.pendingDash = null;  // { mode, dirX, dirZ, clientX, clientY, fromFollowClick }
+    this.pendingJump = false; // ジャンプ要求
     this.pendingThrow = null; // { mode, dirX, dirZ, clientX, clientY }
 
     const likelyTouch =
@@ -196,6 +197,7 @@ export class InputController {
     this.suppressOriginY = this.mouseClientY;
     this.keys.clear();
     this.pendingDash = null;
+    this.pendingJump = false;
     this.pendingThrow = null;
   }
 
@@ -297,6 +299,17 @@ export class InputController {
     };
   }
 
+  triggerButtonJump() {
+    if (!this.enabled) return;
+    this.pendingJump = true;
+  }
+
+  consumeJumpRequest() {
+    const req = this.pendingJump;
+    this.pendingJump = false;
+    return req;
+  }
+
   consumeThrowRequest(player, scene) {
     const req = this.pendingThrow;
     this.pendingThrow = null;
@@ -393,6 +406,10 @@ export class InputController {
       } else if (this.enabled && (e.code === 'KeyE' || e.code === 'KeyQ')) {
         if (!e.repeat) {
           this.triggerButtonThrow();
+        }
+      } else if (this.enabled && (e.code === 'KeyJ' || e.code === 'KeyF')) {
+        if (!e.repeat) {
+          this.triggerButtonJump();
         }
       }
     });

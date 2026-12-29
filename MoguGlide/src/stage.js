@@ -322,8 +322,11 @@ export function buildDotLayout() {
     const z = -rz + (2 * rz) * t;
     // 北辺
     dots.push({ id: id++, zone: 'outer', layer: LAYER_GROUND, x, z: -rz, y: offset, collected: false });
-    // 南辺（スタート地点 x=0, z=10 は丁度 i=4 と i=5 の間に収まる）
-    dots.push({ id: id++, zone: 'outer', layer: LAYER_GROUND, x, z: rz, y: offset, collected: false });
+    // 南辺（スタート地点 x=0, z=10 で開始直後に誤取得しないよう中央2粒だけ少し外側へ）
+    let sx = x;
+    if (i === 4) sx = -1.55;
+    if (i === 5) sx = 1.55;
+    dots.push({ id: id++, zone: 'outer', layer: LAYER_GROUND, x: sx, z: rz, y: offset, collected: false });
     // 西辺
     dots.push({ id: id++, zone: 'outer', layer: LAYER_GROUND, x: -rx, z, y: offset, collected: false });
     // 東辺

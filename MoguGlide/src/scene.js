@@ -1596,30 +1596,45 @@ export class GardenScene {
     isMoving,
     moveSpeedRatio,
     isDashing = false,
+    jumpHeight = 0,
+    invulnTimer = 0,
     powerTimer = 0,
   }) {
     // 1) モグの姿勢とアニメーション
     this.mogu.root.position.set(player.x, player.y, player.z);
     this.mogu.root.rotation.y = player.facingAngle;
 
+    // 復帰後の無敵中は点滅して分かりやすくする
+    if (invulnTimer > 0) {
+      this.mogu.bodyPivot.visible = Math.sin(time * 28.0) > -0.25;
+    } else {
+      this.mogu.bodyPivot.visible = true;
+    }
+
     const bob = isDashing
       ? 0.22
       : isMoving
         ? Math.abs(Math.sin(time * 13.0)) * 0.14
         : Math.sin(time * 3.2) * 0.04;
-    this.mogu.bodyPivot.position.y = 0.56 + bob;
+    this.mogu.bodyPivot.position.y = 0.56 + bob + jumpHeight;
     this.mogu.bodyPivot.rotation.x = isDashing ? 0.34 : isMoving ? 0.18 * moveSpeedRatio : 0;
     this.mogu.bodyPivot.scale.set(
-      isDashing ? 0.92 : 1,
-      isDashing ? 0.9 : 1,
+      isDashing ? 0.92 : jumpHeight > 0.1 ? 1.06 : 1,
+      isDashing ? 0.9 : jumpHeight > 0.1 ? 0.92 : 1,
       isDashing ? 1.24 : 1
     );
 
+    // ジャンプ中は影を少し小さく薄くして高さを視覚的に分かりやすくする
+    const shadowScale = Math.max(0.42, 1 - jumpHeight * 0.28);
+    this.mogu.shadowDisc.scale.setScalar(shadowScale);
+
     const flap = isDashing
       ? 0.32
-      : isMoving
-        ? Math.sin(time * 18.0) * 0.24
-        : Math.sin(time * 2.5) * 0.06;
+      : jumpHeight > 0.1
+        ? Math.sin(time * 26.0) * 0.42
+        : isMoving
+          ? Math.sin(time * 18.0) * 0.24
+          : Math.sin(time * 2.5) * 0.06;
     this.mogu.leftWingPivot.rotation.z = flap;
     this.mogu.rightWingPivot.rotation.z = -flap;
     this.mogu.tailPivot.rotation.x = isMoving ? 0.15 + Math.sin(time * 14.0) * 0.1 : Math.sin(time * 3.0) * 0.06;

@@ -38,6 +38,9 @@
         <div id="stage-badge" class="hud-badge hud-stage-badge" aria-label="現在のステージ">
           <span id="stage-value">1/3面</span>
         </div>
+        <div id="lives-badge" class="hud-badge hud-lives-badge" aria-label="残機">
+          <span id="lives-value" class="lives-value">♥♥♥</span>
+        </div>
         <div class="hud-badge hud-score-badge" aria-label="スコア">
           <span class="score-label">SCORE</span>
           <span id="score-value" class="score-value">0</span>
@@ -76,6 +79,10 @@
           <dd>左ドラッグ / 矢印・WASD</dd>
         </div>
         <div class="sky-guide-row">
+          <dt>ジャンプ回避</dt>
+          <dd>J / F / 🪽（突進を飛び越す）</dd>
+        </div>
+        <div class="sky-guide-row">
           <dt>ダッシュ</dt>
           <dd>フリック / Space / Shift / 💨</dd>
         </div>
@@ -103,6 +110,11 @@
           <span class="dash-bar-wrap" aria-hidden="true">
             <span id="dash-bar" class="dash-bar"></span>
           </span>
+        </button>
+
+        <button id="jump-badge" type="button" class="hud-badge jump-badge is-ready" aria-label="ジャンプする">
+          <span class="dash-icon" aria-hidden="true">🪽</span>
+          <span id="jump-status" class="jump-status">ジャンプ</span>
         </button>
 
         <button id="boomerang-badge" type="button" class="hud-badge boom-badge is-none" aria-label="木の葉のブーメラン状態">

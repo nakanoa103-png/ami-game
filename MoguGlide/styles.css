@@ -160,6 +160,51 @@ body {
   border-color: #a5d6a7;
 }
 
+.hud-lives-badge {
+  padding: 6px 10px;
+  background: rgba(255, 240, 245, 0.92);
+  border-color: #f8bbd0;
+}
+
+.lives-value {
+  font-size: 14px;
+  letter-spacing: 1px;
+  color: #e91e63;
+  line-height: 1;
+}
+
+.jump-badge {
+  pointer-events: auto;
+  appearance: none;
+  font-family: inherit;
+  cursor: pointer;
+  touch-action: manipulation;
+  padding: 7px 13px;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 800;
+  color: #01579b;
+  border-color: #4fc3f7;
+  background: rgba(225, 245, 254, 0.94);
+  transition: transform 0.1s ease, opacity 0.15s ease;
+}
+
+.jump-badge:active {
+  transform: scale(0.95);
+}
+
+.jump-badge.is-cooling {
+  opacity: 0.65;
+  border-color: #b0bec5;
+  color: var(--text-sub);
+  background: rgba(245, 248, 250, 0.88);
+}
+
+.jump-badge.is-active {
+  border-color: #00b0ff;
+  box-shadow: 0 0 14px rgba(0, 176, 255, 0.45), var(--shadow-soft);
+}
+
 .hud-score-badge,
 .hud-hi-badge {
   padding: 6px 12px;
@@ -681,6 +726,15 @@ body.is-touch .dash-badge {
   border-width: 2.5px;
 }
 
+body.is-touch .jump-badge {
+  min-width: 118px;
+  min-height: 46px;
+  padding: 8px 16px;
+  font-size: 13px;
+  justify-content: center;
+  border-width: 2.5px;
+}
+
 body.is-touch .boom-badge {
   min-width: 118px;
   min-height: 50px;
@@ -708,7 +762,16 @@ body.is-touch .touch-mode-switch {
     min-height: 48px;
   }
 
-  body.is-touch .boom-badge {
+  body.is-touch .jump-badge {
+  min-width: 118px;
+  min-height: 46px;
+  padding: 8px 16px;
+  font-size: 13px;
+  justify-content: center;
+  border-width: 2.5px;
+}
+
+body.is-touch .boom-badge {
     min-width: 108px;
     min-height: 46px;
   }
