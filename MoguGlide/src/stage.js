@@ -258,17 +258,28 @@ export function getBridgeOcclusionFactor(x, z, layer) {
 }
 
 /**
+ * 指定面（1〜3）の設定を返す。
+ */
+export function getStageConfig(stageNumber = 1) {
+  const list = CONFIG.stages || [];
+  const idx = Math.max(0, Math.min(list.length - 1, stageNumber - 1));
+  return list[idx] || list[0];
+}
+
+/**
  * 北と南に置く大きな花（STEP 2 で視線を遮るランドマーク）の配置。
  * 歩道（外周・下道・橋）に一切干渉しない内庭の芝生上に配置する。
  */
-export function buildFlowerPositions() {
+export function buildFlowerPositions(stageNumber = 1) {
+  const sc = getStageConfig(stageNumber);
+  const fc = sc && sc.flowerColors ? sc.flowerColors : [];
   return [
     // 北側の大きな花（視線遮蔽用メイン）
-    { id: 'north-west', x: -4.9, z: -5.1, scale: 1.45, color: 0xff7da8, centerColor: 0xffdf59, isHero: true },
-    { id: 'north-east', x: 4.9, z: -5.1, scale: 1.38, color: 0xffa0c0, centerColor: 0xffdf59, isHero: true },
+    { id: 'north-west', x: -4.9, z: -5.1, scale: 1.45, color: fc[0]?.color ?? 0xff7da8, centerColor: fc[0]?.centerColor ?? 0xffdf59, isHero: true },
+    { id: 'north-east', x: 4.9, z: -5.1, scale: 1.38, color: fc[1]?.color ?? 0xffa0c0, centerColor: fc[1]?.centerColor ?? 0xffdf59, isHero: true },
     // 南側の大きな花（視線遮蔽用メイン）
-    { id: 'south-west', x: -4.9, z: 5.1, scale: 1.38, color: 0xffe066, centerColor: 0xff922b, isHero: true },
-    { id: 'south-east', x: 4.9, z: 5.1, scale: 1.45, color: 0xffb703, centerColor: 0xfff3bf, isHero: true },
+    { id: 'south-west', x: -4.9, z: 5.1, scale: 1.38, color: fc[2]?.color ?? 0xffe066, centerColor: fc[2]?.centerColor ?? 0xff922b, isHero: true },
+    { id: 'south-east', x: 4.9, z: 5.1, scale: 1.45, color: fc[3]?.color ?? 0xffb703, centerColor: fc[3]?.centerColor ?? 0xfff3bf, isHero: true },
   ];
 }
 
@@ -428,10 +439,12 @@ export function checkEnemyContact(player, enemy, bonusRadius = 0) {
 }
 
 /**
- * パワー餌の配置を生成する（北東・南西）。
+ * パワー餌の配置を生成する（面ごとの配置に対応）。
  */
-export function buildPowerPellets() {
-  return CONFIG.power.pelletPositions.map((p) => ({
+export function buildPowerPellets(stageNumber = 1) {
+  const sc = getStageConfig(stageNumber);
+  const positions = sc && sc.pelletPositions ? sc.pelletPositions : CONFIG.power.pelletPositions;
+  return positions.map((p) => ({
     id: p.id,
     x: p.x,
     z: p.z,

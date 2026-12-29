@@ -35,6 +35,9 @@
     <!-- プレイ中HUD（道を隠さないよう四隅・上下端にコンパクト配置） -->
     <header id="hud-top" class="hud-layer">
       <div class="hud-left-group">
+        <div id="stage-badge" class="hud-badge hud-stage-badge" aria-label="現在のステージ">
+          <span id="stage-value">1/3面</span>
+        </div>
         <div class="hud-badge hud-score-badge" aria-label="スコア">
           <span class="score-label">SCORE</span>
           <span id="score-value" class="score-value">0</span>
@@ -63,6 +66,29 @@
         <span id="power-bar" class="power-bar"></span>
       </span>
     </div>
+
+    <!-- 空の余白に表示するPC用操作ガイド（狭い画面・スマホでは自動非表示） -->
+    <aside id="sky-guide" class="sky-guide" aria-label="操作ガイド">
+      <div class="sky-guide-title">操作ガイド</div>
+      <dl class="sky-guide-list">
+        <div class="sky-guide-row">
+          <dt>移動・飛行</dt>
+          <dd>左ドラッグ / 矢印・WASD</dd>
+        </div>
+        <div class="sky-guide-row">
+          <dt>ダッシュ</dt>
+          <dd>フリック / Space / Shift / 💨</dd>
+        </div>
+        <div class="sky-guide-row">
+          <dt>ブーメラン</dt>
+          <dd>右クリック / E・Q / 🍃</dd>
+        </div>
+        <div class="sky-guide-row sky-guide-note">
+          <dt>入手場所</dt>
+          <dd>下道の緑の葉を拾う</dd>
+        </div>
+      </dl>
+    </aside>
 
     <!-- スコアポップアップコンテナ -->
     <div id="score-popups" class="score-popups" aria-hidden="true"></div>
@@ -97,10 +123,10 @@
       </div>
 
       <div id="control-hint" class="control-hint">
-        <span class="hint-touch hint-touch-drag">ドラッグ移動 ／ フリックでダッシュ ／ タップで投擲</span>
-        <span class="hint-touch hint-touch-tilt">傾けて移動 ／ タップでダッシュ ／ 🍃で投擲</span>
-        <span class="hint-mouse hint-mouse-drag">左ドラッグ移動 ／ 右クリックで投擲 ／ フリック・Spaceでダッシュ</span>
-        <span class="hint-mouse hint-mouse-follow">カーソル移動 ／ 左クリックでダッシュ ／ 右クリックで投擲</span>
+        <span class="hint-touch hint-touch-drag">左ドラッグ移動 ／ 右下ボタンでダッシュ・ブーメラン</span>
+        <span class="hint-touch hint-touch-tilt">傾けて移動 ／ タップでダッシュ ／ 🍃で自動照準投擲</span>
+        <span class="hint-mouse hint-mouse-drag">左ドラッグ・WASD移動 ／ 右クリック・E・Qで自動照準投擲 ／ Space・Shiftでダッシュ</span>
+        <span class="hint-mouse hint-mouse-follow">カーソル移動 ／ 左クリック・Spaceでダッシュ ／ 右クリック・Eで自動照準投擲</span>
       </div>
     </footer>
 
@@ -111,14 +137,32 @@
       <div id="joystick-knob" class="joystick-knob"></div>
     </div>
 
-    <!-- クリアオーバーレイ -->
+    <!-- 途中ステージクリアオーバーレイ（1面・2面クリア時：ランキング未登録） -->
+    <section id="stage-clear-overlay" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="stage-clear-title">
+      <div class="overlay-card">
+        <div class="overlay-sparkle" aria-hidden="true">🌸</div>
+        <h1 id="stage-clear-title">1面クリア！</h1>
+        <p id="stage-clear-desc" class="overlay-desc">次は「風そよぐ橋」！高速型が登場します。</p>
+        <div class="overlay-stat">
+          <span>現在の合計スコア</span>
+          <strong id="stage-clear-score">0 点</strong>
+        </div>
+        <div class="overlay-stat is-sub">
+          <span>クリアボーナス</span>
+          <strong>+1,000 点</strong>
+        </div>
+        <button id="next-stage-button" type="button" class="primary-button">次の面へ</button>
+      </div>
+    </section>
+
+    <!-- 最終面クリアオーバーレイ（全3面クリア時：TOP10登録） -->
     <section id="clear-overlay" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="clear-title">
       <div class="overlay-card">
         <div class="overlay-sparkle" aria-hidden="true">✨</div>
-        <h1 id="clear-title">クリア！</h1>
-        <p class="overlay-desc">光の粒を 60 粒すべて集めました！</p>
+        <h1 id="clear-title">全3面クリア！</h1>
+        <p class="overlay-desc">空中庭園の光の粒をすべて集めました！</p>
         <div class="overlay-stat">
-          <span>合計スコア</span>
+          <span>最終スコア</span>
           <strong id="clear-score">0 点</strong>
         </div>
         <div class="overlay-stat is-sub">

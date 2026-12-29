@@ -14,6 +14,7 @@ import {
   getFlowerOccluders,
   areOnConnectedSurface,
   pickFarthestRespawnPoint,
+  getStageConfig,
 } from './stage.js';
 
 // 庭園の巡回用ノードグラフ（外周4隅 + 各辺の中央 + 橋の中央）
@@ -145,6 +146,33 @@ export function createAmbusherEnemy() {
 }
 
 /**
+ * 指定面（1〜3）の敵編成を生成する。
+ * - 1面：ヤリの実・ワタの実
+ * - 2面：＋ハヤテの実（高速型・急カーブ減速）
+ * - 3面：＋ヨミの実（先回り型・合流地点狙い）
+ */
+export function createEnemiesForStage(stageNumber = 1) {
+  const sc = getStageConfig(stageNumber);
+  const ids = sc && Array.isArray(sc.enemies) ? sc.enemies : ['spear', 'fluff'];
+  const list = [];
+  for (const id of ids) {
+    if (id === 'spear') {
+      list.push(createEnemyInstance(CONFIG.enemies.spear, 'N', 'NW'));
+    } else if (id === 'fluff') {
+      const fluff = createEnemyInstance(CONFIG.enemies.fluff, 'E', 'NE');
+      fluff.laneOffset = 0.38;
+      fluff.laneOffsetTarget = 0.38;
+      list.push(fluff);
+    } else if (id === 'speeder') {
+      list.push(createSpeederEnemy());
+    } else if (id === 'ambusher') {
+      list.push(createAmbusherEnemy());
+    }
+  }
+  return list;
+}
+
+/**
  * 目標座標へ障害物・道幅に沿って1ステップ移動する。
  */
 function moveEnemyToward(enemy, targetX, targetZ, speed, dt) {
@@ -247,7 +275,7 @@ export function updateEnemy(
 
   const speed = CONFIG.player.moveSpeed * enemy.speedMultiplier;
 
-  // STEP 5 向け：高速型（速度1.25・急旋回が苦手）
+  // STEP 5 向け：高速型（直線は1.25倍で速いが、急カーブではスピードを落とさないと曲がれない）
   if (enemy.behavior === 'speeder') {
     const canSee = canEnemySeePlayer(enemy, player, occluders);
     const tx = canSee ? player.x : (getNodeById(enemy.targetNodeId)?.x ?? enemy.x);
@@ -258,18 +286,33 @@ export function updateEnemy(
       enemy.prevNodeId = enemy.targetNodeId;
       enemy.targetNodeId = next.id;
     }
+
+    const spec = CONFIG.enemies.speeder;
     const desiredAngle = Math.atan2(tx - enemy.x, tz - enemy.z);
     let diff = ((desiredAngle - enemy.facingAngle + Math.PI) % (Math.PI * 2)) - Math.PI;
     if (diff < -Math.PI) diff += Math.PI * 2;
-    const maxTurn = (enemy.maxTurnRateRadPerSec || 1.85) * dt;
+    const absDiff = Math.abs(diff);
+
+    // 進行方向と目標の角度差に応じて減速（直線は全速、急カーブほど強く減速）
+    const startRad = (spec.brakeStartAngleDeg * Math.PI) / 180;
+    const fullRad = (spec.brakeFullAngleDeg * Math.PI) / 180;
+    const brakeT = Math.max(0, Math.min(1, (absDiff - startRad) / Math.max(0.01, fullRad - startRad)));
+    const speedRatio = 1 - brakeT * (1 - spec.minCornerSpeedRatio);
+    const currentSpeed = speed * speedRatio;
+
+    // 減速している分だけ旋回レートが少し上がる
+    const turnRate = (enemy.maxTurnRateRadPerSec || spec.maxTurnRateRadPerSec) * (1 + brakeT * (spec.cornerTurnBoost - 1));
+    const maxTurn = turnRate * dt;
     enemy.facingAngle += Math.max(-maxTurn, Math.min(maxTurn, diff));
-    const mx = Math.sin(enemy.facingAngle) * speed * dt;
-    const mz = Math.cos(enemy.facingAngle) * speed * dt;
+
+    const mx = Math.sin(enemy.facingAngle) * currentSpeed * dt;
+    const mz = Math.cos(enemy.facingAngle) * currentSpeed * dt;
     const resolved = resolvePlayerMove(enemy, mx, mz, enemy.wallRadius);
     enemy.x = resolved.x;
     enemy.z = resolved.z;
     enemy.y = resolved.y;
     enemy.layer = resolved.layer;
+    enemy.currentSpeedRatio = speedRatio;
     return;
   }
 

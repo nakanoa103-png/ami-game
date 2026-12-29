@@ -667,6 +667,186 @@ function buildFluffEnemyMesh(alertTex, searchTex) {
 }
 
 /**
+ * 2面から登場：高速型「ハヤテの実」3Dモデル（シアン/エメラルドの流線型＆翼）
+ */
+function buildSpeederEnemyMesh(alertTex, searchTex) {
+  const root = new THREE.Group();
+
+  const shadow = new THREE.Mesh(
+    new THREE.CircleGeometry(0.4, 16),
+    new THREE.MeshBasicMaterial({ color: 0x0b3a40, transparent: true, opacity: 0.28, depthWrite: false })
+  );
+  shadow.rotation.x = -Math.PI / 2;
+  shadow.position.y = 0.03;
+  root.add(shadow);
+
+  const bodyPivot = new THREE.Group();
+  bodyPivot.position.y = 0.65;
+  root.add(bodyPivot);
+
+  const bodyMat = new THREE.MeshStandardMaterial({
+    color: 0x00bcd4,
+    roughness: 0.26,
+    metalness: 0.24,
+    emissive: 0x006064,
+    emissiveIntensity: 0.22,
+  });
+  const wingMat = new THREE.MeshStandardMaterial({ color: 0x64ffda, roughness: 0.35, side: THREE.DoubleSide });
+  const eyeMat = new THREE.MeshBasicMaterial({ color: 0xfff59d });
+
+  const body = new THREE.Mesh(new THREE.ConeGeometry(0.36, 1.25, 10), bodyMat);
+  body.rotation.x = Math.PI / 2;
+  body.position.z = 0.05;
+  body.castShadow = true;
+  bodyPivot.add(body);
+
+  const wingGeo = new THREE.BoxGeometry(0.95, 0.07, 0.34);
+  const wings = new THREE.Mesh(wingGeo, wingMat);
+  wings.position.set(0, 0.05, -0.18);
+  wings.castShadow = true;
+  bodyPivot.add(wings);
+
+  const le = new THREE.Mesh(new THREE.SphereGeometry(0.07, 8, 8), eyeMat);
+  le.position.set(-0.14, 0.14, 0.22);
+  bodyPivot.add(le);
+  const re = le.clone();
+  re.position.x = 0.14;
+  bodyPivot.add(re);
+
+  const alertSprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: alertTex, transparent: true }));
+  alertSprite.position.set(0, 1.65, 0);
+  alertSprite.scale.set(0.92, 0.92, 1);
+  alertSprite.visible = false;
+  root.add(alertSprite);
+
+  const searchSprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: searchTex, transparent: true }));
+  searchSprite.position.set(0, 1.6, 0);
+  searchSprite.scale.set(0.78, 0.78, 1);
+  searchSprite.visible = false;
+  root.add(searchSprite);
+
+  const respawnRing = new THREE.Mesh(
+    new THREE.RingGeometry(0.42, 0.68, 22),
+    new THREE.MeshBasicMaterial({ color: 0x00bcd4, transparent: true, opacity: 0.85, side: THREE.DoubleSide, depthWrite: false })
+  );
+  respawnRing.rotation.x = -Math.PI / 2;
+  respawnRing.position.y = 0.08;
+  respawnRing.visible = false;
+  root.add(respawnRing);
+
+  const stunRing = new THREE.Mesh(
+    new THREE.TorusGeometry(0.44, 0.06, 8, 18),
+    new THREE.MeshBasicMaterial({ color: 0xffeb3b })
+  );
+  stunRing.rotation.x = Math.PI / 2;
+  stunRing.position.y = 1.38;
+  stunRing.visible = false;
+  root.add(stunRing);
+
+  return {
+    root,
+    bodyPivot,
+    alertSprite,
+    searchSprite,
+    respawnRing,
+    stunRing,
+    mainMat: bodyMat,
+    normalColor: 0x00bcd4,
+    normalEmissive: 0x006064,
+    normalEmissiveIntensity: 0.22,
+  };
+}
+
+/**
+ * 3面から登場：先回り型「ヨミの実」3Dモデル（藍＆金の浮遊シード＋大きな瞳）
+ */
+function buildAmbusherEnemyMesh(alertTex, searchTex) {
+  const root = new THREE.Group();
+
+  const shadow = new THREE.Mesh(
+    new THREE.CircleGeometry(0.52, 18),
+    new THREE.MeshBasicMaterial({ color: 0x1a1438, transparent: true, opacity: 0.28, depthWrite: false })
+  );
+  shadow.rotation.x = -Math.PI / 2;
+  shadow.position.y = 0.03;
+  root.add(shadow);
+
+  const bodyPivot = new THREE.Group();
+  bodyPivot.position.y = 0.78;
+  root.add(bodyPivot);
+
+  const bodyMat = new THREE.MeshStandardMaterial({
+    color: 0x3f51b5,
+    roughness: 0.35,
+    metalness: 0.25,
+    emissive: 0x1a237e,
+    emissiveIntensity: 0.24,
+  });
+  const goldMat = new THREE.MeshStandardMaterial({ color: 0xffd54f, roughness: 0.25, metalness: 0.45 });
+  const eyeWhiteMat = new THREE.MeshBasicMaterial({ color: 0xfffde7 });
+  const pupilMat = new THREE.MeshBasicMaterial({ color: 0x111122 });
+
+  const body = new THREE.Mesh(new THREE.OctahedronGeometry(0.5, 1), bodyMat);
+  body.castShadow = true;
+  bodyPivot.add(body);
+
+  const crown = new THREE.Mesh(new THREE.TorusGeometry(0.54, 0.055, 8, 20), goldMat);
+  crown.rotation.x = Math.PI / 2;
+  bodyPivot.add(crown);
+
+  const eyeW = new THREE.Mesh(new THREE.SphereGeometry(0.16, 12, 10), eyeWhiteMat);
+  eyeW.position.set(0, 0.05, 0.42);
+  bodyPivot.add(eyeW);
+
+  const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.08, 10, 8), pupilMat);
+  pupil.position.set(0, 0.05, 0.54);
+  bodyPivot.add(pupil);
+
+  const alertSprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: alertTex, transparent: true }));
+  alertSprite.position.set(0, 1.82, 0);
+  alertSprite.scale.set(1.0, 1.0, 1);
+  alertSprite.visible = false;
+  root.add(alertSprite);
+
+  const searchSprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: searchTex, transparent: true }));
+  searchSprite.position.set(0, 1.75, 0);
+  searchSprite.scale.set(0.84, 0.84, 1);
+  searchSprite.visible = false;
+  root.add(searchSprite);
+
+  const respawnRing = new THREE.Mesh(
+    new THREE.RingGeometry(0.5, 0.78, 22),
+    new THREE.MeshBasicMaterial({ color: 0x3f51b5, transparent: true, opacity: 0.85, side: THREE.DoubleSide, depthWrite: false })
+  );
+  respawnRing.rotation.x = -Math.PI / 2;
+  respawnRing.position.y = 0.08;
+  respawnRing.visible = false;
+  root.add(respawnRing);
+
+  const stunRing = new THREE.Mesh(
+    new THREE.TorusGeometry(0.56, 0.065, 8, 20),
+    new THREE.MeshBasicMaterial({ color: 0xffeb3b })
+  );
+  stunRing.rotation.x = Math.PI / 2;
+  stunRing.position.y = 1.56;
+  stunRing.visible = false;
+  root.add(stunRing);
+
+  return {
+    root,
+    bodyPivot,
+    alertSprite,
+    searchSprite,
+    respawnRing,
+    stunRing,
+    mainMat: bodyMat,
+    normalColor: 0x3f51b5,
+    normalEmissive: 0x1a237e,
+    normalEmissiveIntensity: 0.24,
+  };
+}
+
+/**
  * 木の葉のブーメラン（V字リーフ型）
  */
 function buildLeafBoomerangMesh(isPickup = false) {
@@ -854,6 +1034,7 @@ export class GardenScene {
     this.bridgeFadeMaterials = [];
     this.bridgeOpacity = 1.0;
     this.flowerHeads = [];
+    this.flowerMeshes = [];
     this.clouds = [];
     this.dotMeshes = new Map();
     this.bursts = [];
@@ -881,6 +1062,34 @@ export class GardenScene {
     this.boomFlyMesh = buildLeafBoomerangMesh(false);
     this.boomFlyMesh.visible = false;
     this.scene.add(this.boomFlyMesh);
+
+    // ブーメラン自動照準マーク（狙っている敵の頭上・周囲に小さく表示）
+    this.aimReticle = new THREE.Group();
+    const reticleRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.58, 0.72, 24),
+      new THREE.MeshBasicMaterial({
+        color: 0x76ff03,
+        transparent: true,
+        opacity: 0.92,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    reticleRing.rotation.x = -Math.PI / 2;
+    this.aimReticle.add(reticleRing);
+    for (let i = 0; i < 4; i++) {
+      const a = (i * Math.PI) / 2;
+      const tick = new THREE.Mesh(
+        new THREE.BoxGeometry(0.14, 0.05, 0.34),
+        new THREE.MeshBasicMaterial({ color: 0xffffff })
+      );
+      tick.position.set(Math.sin(a) * 0.74, 0.02, Math.cos(a) * 0.74);
+      tick.rotation.y = a;
+      this.aimReticle.add(tick);
+    }
+    this.aimReticle.visible = false;
+    this.scene.add(this.aimReticle);
+
     this.syncDots(initialDots);
 
     this.resize();
@@ -1143,12 +1352,13 @@ export class GardenScene {
 
   _buildDecorations() {
     // 北と南の大きな花（STEP 2 で視線を遮るメインオブジェクト）
-    const flowers = buildFlowerPositions();
+    const flowers = buildFlowerPositions(1);
     for (const f of flowers) {
       const built = buildGiantFlower(f);
       built.group.position.set(f.x, 0, f.z);
       this.scene.add(built.group);
       this.flowerHeads.push({ head: built.head, phase: f.x * 0.7 + f.z * 0.4 });
+      this.flowerMeshes.push(built.group);
     }
 
     // 内庭を明るく彩る小さな草むらの茂み
@@ -1323,6 +1533,25 @@ export class GardenScene {
   }
 
   /**
+   * ステージに応じて大きな花の色合いを切り替える。
+   */
+  syncFlowersForStage(stageNumber = 1) {
+    for (const g of this.flowerMeshes) {
+      this.scene.remove(g);
+    }
+    this.flowerMeshes = [];
+    this.flowerHeads = [];
+    const flowers = buildFlowerPositions(stageNumber);
+    for (const f of flowers) {
+      const built = buildGiantFlower(f);
+      built.group.position.set(f.x, 0, f.z);
+      this.scene.add(built.group);
+      this.flowerHeads.push({ head: built.head, phase: f.x * 0.7 + f.z * 0.4 });
+      this.flowerMeshes.push(built.group);
+    }
+  }
+
+  /**
    * 敵メッシュ群を初期化 / リセットする。
    */
   syncEnemies(enemies) {
@@ -1332,9 +1561,16 @@ export class GardenScene {
     this.enemyMeshes.clear();
 
     for (const enemy of enemies) {
-      const built = enemy.id === 'fluff'
-        ? buildFluffEnemyMesh(this._alertTexture, this._searchTexture)
-        : buildSpearEnemyMesh(this._alertTexture, this._searchTexture);
+      let built;
+      if (enemy.id === 'fluff') {
+        built = buildFluffEnemyMesh(this._alertTexture, this._searchTexture);
+      } else if (enemy.id === 'speeder') {
+        built = buildSpeederEnemyMesh(this._alertTexture, this._searchTexture);
+      } else if (enemy.id === 'ambusher') {
+        built = buildAmbusherEnemyMesh(this._alertTexture, this._searchTexture);
+      } else {
+        built = buildSpearEnemyMesh(this._alertTexture, this._searchTexture);
+      }
       built.root.position.set(enemy.x, enemy.y, enemy.z);
       built.root.rotation.y = enemy.facingAngle;
       this.scene.add(built.root);
@@ -1353,6 +1589,7 @@ export class GardenScene {
     pellets = [],
     fruit = null,
     boomerang = null,
+    aimTarget = null,
     enemies = [],
     remainingCount,
     bridgeTargetOpacity,
@@ -1505,6 +1742,19 @@ export class GardenScene {
       this.boomFlyMesh.rotation.y = boomerang.spinAngle;
     } else {
       this.boomFlyMesh.visible = false;
+    }
+
+    // 1.95) ブーメラン自動照準マーク
+    if (aimTarget && aimTarget.enemy && boomerang && boomerang.status === 'ready') {
+      const te = aimTarget.enemy;
+      this.aimReticle.visible = true;
+      this.aimReticle.position.set(te.x, te.y + 0.14, te.z);
+      this.aimReticle.rotation.y = time * 2.2;
+      const baseScale = te.id === 'fluff' ? 1.35 : 0.96;
+      const pulse = baseScale * (0.95 + Math.sin(time * 9.0) * 0.08);
+      this.aimReticle.scale.setScalar(pulse);
+    } else {
+      this.aimReticle.visible = false;
     }
 
     // 2) 橋の透過（下道を通過するとき頭上を透かす）

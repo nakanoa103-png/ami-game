@@ -20,7 +20,7 @@ export const CONFIG = {
   // プレイヤー（モグ）— 用途別に半径を分離管理
   player: {
     wallRadius: 0.56,        // 壁判定用半径（維持）
-    dotPickupRadius: 1.00,   // 光の粒の回収半径（中心間距離、0.92 → 1.00 に拡張）
+    dotPickupRadius: 1.35,   // 光の粒の回収半径（道の端を走っても拾いやすく拡張）
     hurtRadius: 0.38,        // 敵との接触判定用半径（スマホですれ違いやすく調整、大型の中央封鎖は維持）
     moveSpeed: 7.4,          // 通常移動速度 (units/sec)
     turnLerp: 16.0,          // 向き回転の滑らかさ
@@ -32,6 +32,7 @@ export const CONFIG = {
     durationSec: 0.4,        // ダッシュ持続時間
     speedMultiplier: 2.5,    // 通常速度の倍率
     cooldownSec: 3.0,        // 再使用までの待ち時間
+    bufferWindowSec: 0.2,    // 回復完了の何秒前から先行入力を受け付けるか
     maxSubstepDist: 0.2,     // すり抜け防止用の1サブステップ最大移動距離
   },
 
@@ -75,11 +76,15 @@ export const CONFIG = {
     speeder: {
       id: 'speeder',
       name: 'ハヤテの実',
-      behavior: 'speeder',     // 高速型（急旋回が苦手）
+      behavior: 'speeder',     // 高速型（急旋回は減速が必要）
       speedMultiplier: 1.25,
       wallRadius: 0.40,
       hitRadius: 0.34,
-      maxTurnRateRadPerSec: 1.85,
+      maxTurnRateRadPerSec: 2.0,
+      cornerTurnBoost: 1.45,     // 減速中に旋回しやすくなる倍率
+      minCornerSpeedRatio: 0.42, // 急カーブ時の最低速度比（1.25×0.42 = 0.525倍）
+      brakeStartAngleDeg: 18,    // この角度差から減速開始
+      brakeFullAngleDeg: 95,     // この角度差以上で最大減速
       spawn: { x: -10.0, z: -6.0, layer: 'ground', facingAngle: Math.PI },
       hoverAmp: 0.06,
       hoverSpeed: 5.2,
@@ -100,10 +105,10 @@ export const CONFIG = {
 
   // STEP 4: 木の葉のブーメラン（レア装備）
   boomerang: {
-    spawnChance: 0.35,          // 下道での出現率（テスト時は URL ?boomerang=1 または forceSpawnForTest で確定）
+    spawnChance: 0.5,           // 下道での出現率（テスト時は URL ?boomerang=1 または forceSpawnForTest で確定）
     forceSpawnForTest: false,
     pickupPos: { x: 0, z: 3.5, layer: 'ground' },
-    pickupRadius: 1.05,
+    pickupRadius: 1.35,         // 道の端を通っても拾いやすい半径
     speed: 19.0,                // 往復速度
     maxRange: 9.2,              // 往路の最大射程
     catchRadius: 0.95,          // 復路でモグが手元に受け取る距離
@@ -133,7 +138,7 @@ export const CONFIG = {
     fleeSpeedMultiplier: 0.72, // 逃げ状態時の敵速度倍率（通常速度に対して）
     eatRadiusBonus: 0.18,      // パワー中の捕食判定の少し広めのボーナス
     respawnTelegraphSec: 1.4,  // 効果終了後の敵復帰予告時間
-    pelletPickupRadius: 1.08,  // パワー餌の取得半径
+    pelletPickupRadius: 1.45,  // パワー餌の取得半径（道の端を通っても取得可能）
     pelletPositions: [
       { id: 'ne', x: 9.1, z: -9.1, layer: 'ground' }, // 北東
       { id: 'sw', x: -9.1, z: 9.1, layer: 'ground' }, // 南西
@@ -143,7 +148,7 @@ export const CONFIG = {
   fruit: {
     triggerCollectedCount: 30, // 30粒回収時に橋の中央へ出現
     durationSec: 8.0,          // 出現時間
-    pickupRadius: 1.15,        // フルーツ取得半径
+    pickupRadius: 1.45,        // フルーツ取得半径
     position: { x: 0, z: 0, layer: 'bridge' }, // 橋の中央
   },
 
@@ -181,7 +186,7 @@ export const CONFIG = {
     // PC用ドラッグ感度
     pcDragDeadzonePx: 6,        // PCマウスドラッグのデッドゾーン
     pcDragFullSpeedRadiusPx: 26,// この距離で100%最高速度
-    pcDragMaxRadiusPx: 48,      // 基準リングの最大半径（超えたら基準点追従）
+    pcDragMaxRadiusPx: 56,      // 基準リングの最大半径（超えたら基準点追従）
     pcDragMinSpeedRatio: 0.45,  // デッドゾーン直後の最低速度比
     pcFlickMinDistPx: 26,       // PCマウスフリック＆リリースの最小距離
     pcFlickMaxDurationMs: 220,  // PCマウスフリックの上限時間
@@ -192,6 +197,61 @@ export const CONFIG = {
     mouseFullSpeedRadius: 1.35, // この距離以上で最大速度
     mouseMoveCancelThresholdPx: 6, // ダッシュ後に再追従を開始する最小マウス移動量
   },
+
+  // STEP 5: 全3面構成（面ごとに敵編成・アイテム配置・花の雰囲気を変化）
+  stages: [
+    {
+      stageNumber: 1,
+      name: '光の庭',
+      enemies: ['spear', 'fluff'],
+      pelletPositions: [
+        { id: 'ne', x: 9.1, z: -9.1, layer: 'ground' }, // 北東
+        { id: 'sw', x: -9.1, z: 9.1, layer: 'ground' }, // 南西
+      ],
+      fruitPos: { x: 0, z: 0, layer: 'bridge' }, // 橋の中央
+      boomerangPickupPos: { x: 0, z: 3.5, layer: 'ground' }, // 下道
+      flowerColors: [
+        { color: 0xff7da8, centerColor: 0xffdf59 },
+        { color: 0xffa0c0, centerColor: 0xffdf59 },
+        { color: 0xffe066, centerColor: 0xff922b },
+        { color: 0xffb703, centerColor: 0xfff3bf },
+      ],
+    },
+    {
+      stageNumber: 2,
+      name: '風そよぐ橋',
+      enemies: ['spear', 'fluff', 'speeder'],
+      pelletPositions: [
+        { id: 'nw', x: -9.1, z: -9.1, layer: 'ground' }, // 北西
+        { id: 'se', x: 9.1, z: 9.1, layer: 'ground' },   // 南東
+      ],
+      fruitPos: { x: 0, z: -4.5, layer: 'ground' }, // 北側の下道
+      boomerangPickupPos: { x: 0, z: 0, layer: 'bridge' }, // 橋の中央
+      flowerColors: [
+        { color: 0x66d9e8, centerColor: 0xfff3bf },
+        { color: 0xffc078, centerColor: 0xfff9db },
+        { color: 0xff8787, centerColor: 0xffe066 },
+        { color: 0x74c0fc, centerColor: 0xffd43b },
+      ],
+    },
+    {
+      stageNumber: 3,
+      name: '星影の庭園',
+      enemies: ['spear', 'fluff', 'speeder', 'ambusher'],
+      pelletPositions: [
+        { id: 'w-mid', x: -10.0, z: -5.5, layer: 'ground' }, // 西外周
+        { id: 'e-mid', x: 10.0, z: 5.5, layer: 'ground' },   // 東外周
+      ],
+      fruitPos: { x: 0, z: -10.0, layer: 'ground' }, // 北外周中央
+      boomerangPickupPos: { x: 0, z: -3.5, layer: 'ground' }, // 北側の下道
+      flowerColors: [
+        { color: 0xb197fc, centerColor: 0xffe066 },
+        { color: 0xfcc2d7, centerColor: 0xfff9db },
+        { color: 0xd0bfff, centerColor: 0xffd43b },
+        { color: 0xffd8a8, centerColor: 0xffffff },
+      ],
+    },
+  ],
 
   // 固定カメラ（斜め上から庭全体を見渡す）
   camera: {

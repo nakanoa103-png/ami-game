@@ -8,6 +8,7 @@ import { CONFIG } from './config.js';
 import {
   buildDotLayout,
   buildPowerPellets,
+  getStageConfig,
   resolvePlayerMove,
   canCollectDot,
   canCollectSpecialItem,
@@ -17,7 +18,7 @@ import {
   getFlowerOccluders,
 } from './stage.js';
 import {
-  createStage1Enemies,
+  createEnemiesForStage,
   updateEnemy,
   frightenEnemy,
   markEnemyEaten,
@@ -26,6 +27,7 @@ import {
 import {
   createBoomerangState,
   getBoomerangStatusLabel,
+  findBoomerangAimTarget,
   tryPickupBoomerang,
   throwBoomerang,
   updateBoomerang,
@@ -87,6 +89,7 @@ function renderRankingTable(container, entries, currentEntryId = null) {
 
 function bootstrap() {
   const canvas = document.getElementById('game-canvas');
+  const stageValueEl = document.getElementById('stage-value');
   const scoreValueEl = document.getElementById('score-value');
   const hiScoreValueEl = document.getElementById('hi-score-value');
   const rankingButtonEl = document.getElementById('ranking-button');
@@ -110,6 +113,12 @@ function bootstrap() {
     ? Array.from(touchModeSwitchEl.querySelectorAll('[data-touch-mode]'))
     : [];
   const tiltResetButtonEl = document.getElementById('tilt-reset-button');
+
+  const stageClearOverlayEl = document.getElementById('stage-clear-overlay');
+  const stageClearTitleEl = document.getElementById('stage-clear-title');
+  const stageClearDescEl = document.getElementById('stage-clear-desc');
+  const stageClearScoreEl = document.getElementById('stage-clear-score');
+  const nextStageButtonEl = document.getElementById('next-stage-button');
 
   const clearOverlayEl = document.getElementById('clear-overlay');
   const clearScoreEl = document.getElementById('clear-score');
@@ -138,16 +147,28 @@ function bootstrap() {
 
   const flowerOccluders = getFlowerOccluders();
   const scoreStore = new ScoreStore();
-  const forceBoomerangSpawn = new URLSearchParams(window.location.search).get('boomerang') === '1';
+  const params = new URLSearchParams(window.location.search);
+  const forceBoomerangSpawn = params.get('boomerang') === '1';
+  const totalStages = CONFIG.stages.length;
+  const parsedStage = Number(params.get('stage') || '1');
+  const initialStage = Number.isFinite(parsedStage)
+    ? Math.max(1, Math.min(totalStages, Math.floor(parsedStage)))
+    : 1;
 
+  let currentStage = initialStage;
+  let stageCfg = getStageConfig(currentStage);
   let dots = buildDotLayout();
-  let pellets = buildPowerPellets();
-  let enemies = createStage1Enemies();
-  let boomerang = createBoomerangState({ forceSpawn: forceBoomerangSpawn });
+  let pellets = buildPowerPellets(currentStage);
+  let enemies = createEnemiesForStage(currentStage);
+  let boomerang = createBoomerangState({
+    forceSpawn: forceBoomerangSpawn,
+    pickupPos: stageCfg.boomerangPickupPos,
+    carryReady: false,
+  });
   let remainingCount = dots.length;
   let score = 0;
   let elapsedSec = 0;
-  let state = 'playing'; // 'playing' | 'clear' | 'gameover'
+  let state = 'playing'; // 'playing' | 'stageclear' | 'clear' | 'gameover'
   let scoreRegistered = false;
   let lastRegisteredEntryId = null;
 
@@ -155,14 +176,15 @@ function bootstrap() {
   let eatComboCount = 0;
 
   let fruitSpawned = false;
+  const fruitPos0 = stageCfg.fruitPos || CONFIG.fruit.position;
   const fruit = {
     active: false,
     collected: false,
     timer: 0,
-    x: CONFIG.fruit.position.x,
-    z: CONFIG.fruit.position.z,
-    y: getSurfaceHeight(CONFIG.fruit.position.x, CONFIG.fruit.position.z, CONFIG.fruit.position.layer) + 0.56,
-    layer: CONFIG.fruit.position.layer,
+    x: fruitPos0.x,
+    z: fruitPos0.z,
+    y: getSurfaceHeight(fruitPos0.x, fruitPos0.z, fruitPos0.layer) + 0.56,
+    layer: fruitPos0.layer,
   };
 
   const player = {
@@ -178,11 +200,14 @@ function bootstrap() {
     cooldownTimer: 0,
     dirX: 0,
     dirZ: -1,
+    buffered: null, // { dirX, dirZ, fromFollowClick, clientX, clientY }
   };
+  let currentAimTarget = null;
 
   let scene;
   try {
     scene = new GardenScene(canvas, dots);
+    scene.syncFlowersForStage(currentStage);
     scene.syncPowerPellets(pellets);
     scene.syncEnemies(enemies);
   } catch (err) {
@@ -233,6 +258,7 @@ function bootstrap() {
 
   let pulseTimer = null;
   function updateHud(didCollect = false) {
+    if (stageValueEl) stageValueEl.textContent = `${currentStage}/${totalStages}面`;
     dotsRemainingEl.textContent = String(remainingCount);
     scoreValueEl.textContent = score.toLocaleString();
     hiScoreValueEl.textContent = Math.max(score, scoreStore.getBestScore()).toLocaleString();
@@ -284,7 +310,7 @@ function bootstrap() {
   function registerScoreOnce() {
     if (scoreRegistered) return scoreStore.getTopScores();
     scoreRegistered = true;
-    const res = scoreStore.addScore({ score, stage: 1 });
+    const res = scoreStore.addScore({ score, stage: currentStage });
     lastRegisteredEntryId = res.entry ? res.entry.id : null;
     updateHud(false);
     return res.entries;
@@ -292,9 +318,30 @@ function bootstrap() {
 
   function finishGameClear() {
     if (state !== 'playing') return;
-    state = 'clear';
+    dash.buffered = null;
+    currentAimTarget = null;
     input.setEnabled(false);
     score += CONFIG.scoring.stageClearPoints;
+    updateHud(false);
+
+    // 途中面クリアではランキング登録せず、次の面へ進む
+    if (currentStage < totalStages) {
+      state = 'stageclear';
+      const nextCfg = getStageConfig(currentStage + 1);
+      if (stageClearTitleEl) stageClearTitleEl.textContent = `${currentStage}面クリア！`;
+      if (stageClearDescEl) {
+        const extra = currentStage === 1
+          ? '高速型「ハヤテの実」が登場します！'
+          : '先回り型「ヨミの実」も加わります！';
+        stageClearDescEl.textContent = `次は「${nextCfg.name}」— ${extra}`;
+      }
+      if (stageClearScoreEl) stageClearScoreEl.textContent = `${score.toLocaleString()} 点`;
+      if (stageClearOverlayEl) stageClearOverlayEl.classList.remove('hidden');
+      return;
+    }
+
+    // 最終面（3面）クリア時のみランキングに1回登録
+    state = 'clear';
     const top = registerScoreOnce();
     clearScoreEl.textContent = `${score.toLocaleString()} 点`;
     clearTimeEl.textContent = `${elapsedSec.toFixed(1)} 秒`;
@@ -305,6 +352,8 @@ function bootstrap() {
   function triggerGameOver(enemy) {
     if (state !== 'playing') return;
     state = 'gameover';
+    dash.buffered = null;
+    currentAimTarget = null;
     input.setEnabled(false);
     const top = registerScoreOnce();
     gameoverDescEl.textContent = `${enemy.name}につかまってしまいました。`;
@@ -315,6 +364,7 @@ function bootstrap() {
   }
 
   function openRankingModal() {
+    dash.buffered = null;
     renderRankingTable(modalRankingSlotEl, scoreStore.getTopScores(), lastRegisteredEntryId);
     storageWarningEl.classList.toggle('hidden', scoreStore.persisted);
     rankingOverlayEl.classList.remove('hidden');
@@ -326,24 +376,38 @@ function bootstrap() {
     if (state === 'playing') input.setEnabled(true);
   }
 
-  function resetGame() {
+  function setupStage(stageNum, { keepScore = false, carryBoomerang = false } = {}) {
+    currentStage = stageNum;
+    stageCfg = getStageConfig(currentStage);
     dots = buildDotLayout();
-    pellets = buildPowerPellets();
-    enemies = createStage1Enemies();
-    boomerang = createBoomerangState({ forceSpawn: forceBoomerangSpawn });
+    pellets = buildPowerPellets(currentStage);
+    enemies = createEnemiesForStage(currentStage);
+    // 飛行中のクリアでも次の面では手元（投げられる）に戻す
+    boomerang = createBoomerangState({
+      forceSpawn: forceBoomerangSpawn,
+      pickupPos: stageCfg.boomerangPickupPos,
+      carryReady: carryBoomerang,
+    });
     remainingCount = dots.length;
-    score = 0;
-    elapsedSec = 0;
+    if (!keepScore) {
+      score = 0;
+      elapsedSec = 0;
+      scoreRegistered = false;
+      lastRegisteredEntryId = null;
+    }
     state = 'playing';
-    scoreRegistered = false;
-    lastRegisteredEntryId = null;
 
     powerTimer = 0;
     eatComboCount = 0;
     fruitSpawned = false;
+    const fp = stageCfg.fruitPos || CONFIG.fruit.position;
     fruit.active = false;
     fruit.collected = false;
     fruit.timer = 0;
+    fruit.x = fp.x;
+    fruit.z = fp.z;
+    fruit.layer = fp.layer;
+    fruit.y = getSurfaceHeight(fp.x, fp.z, fp.layer) + 0.56;
 
     player.x = CONFIG.stage.startPos.x;
     player.z = CONFIG.stage.startPos.z;
@@ -353,10 +417,14 @@ function bootstrap() {
 
     dash.activeTimer = 0;
     dash.cooldownTimer = 0;
+    dash.buffered = null;
+    currentAimTarget = null;
 
+    scene.syncFlowersForStage(currentStage);
     scene.syncDots(dots);
     scene.syncPowerPellets(pellets);
     scene.syncEnemies(enemies);
+    if (stageClearOverlayEl) stageClearOverlayEl.classList.add('hidden');
     clearOverlayEl.classList.add('hidden');
     gameoverOverlayEl.classList.add('hidden');
     rankingOverlayEl.classList.add('hidden');
@@ -367,17 +435,32 @@ function bootstrap() {
     updateBoomerangHud();
   }
 
+  function advanceToNextStage() {
+    if (currentStage >= totalStages) return;
+    const hadBoomerang = boomerang.status !== 'none';
+    setupStage(currentStage + 1, { keepScore: true, carryBoomerang: hadBoomerang });
+  }
+
+  function resetGame() {
+    setupStage(1, { keepScore: false, carryBoomerang: false });
+  }
+
+  if (nextStageButtonEl) {
+    nextStageButtonEl.addEventListener('click', () => advanceToNextStage());
+  }
   retryButtonEl.addEventListener('click', () => resetGame());
   gameoverRetryButtonEl.addEventListener('click', () => resetGame());
   rankingButtonEl.addEventListener('pointerdown', (e) => e.stopPropagation());
   rankingButtonEl.addEventListener('click', () => openRankingModal());
   rankingCloseButtonEl.addEventListener('click', () => closeRankingModal());
   dashBadgeEl.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
     e.stopPropagation();
     input.triggerButtonDash();
   });
   if (boomBadgeEl) {
     boomBadgeEl.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
       e.stopPropagation();
       input.triggerButtonThrow();
     });
@@ -388,6 +471,7 @@ function bootstrap() {
     for (const btn of modeButtons) {
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
+        dash.buffered = null;
         input.setPcMode(btn.dataset.mode);
       });
     }
@@ -398,6 +482,7 @@ function bootstrap() {
     for (const btn of touchModeButtons) {
       btn.addEventListener('click', async (e) => {
         e.stopPropagation();
+        dash.buffered = null;
         const res = await input.setTouchControlMode(btn.dataset.touchMode);
         if (!res.ok) {
           spawnScorePopup(res.reason, player.x, player.y + 1.0, player.z);
@@ -405,6 +490,12 @@ function bootstrap() {
       });
     }
   }
+  window.addEventListener('blur', () => {
+    dash.buffered = null;
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) dash.buffered = null;
+  });
   if (tiltResetButtonEl) {
     tiltResetButtonEl.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -426,6 +517,8 @@ function bootstrap() {
   window.__MOGU_DEBUG__ = {
     getState: () => ({
       state,
+      stage: currentStage,
+      totalStages,
       score,
       hiScore: scoreStore.getBestScore(),
       remainingCount,
@@ -437,6 +530,12 @@ function bootstrap() {
         status: boomerang.status,
         phase: boomerang.phase,
         pickupActive: boomerang.pickup.active && !boomerang.pickup.collected,
+        aimTargetId: currentAimTarget ? currentAimTarget.enemy.id : null,
+      },
+      dash: {
+        activeTimer: Number(dash.activeTimer.toFixed(2)),
+        cooldownTimer: Number(dash.cooldownTimer.toFixed(2)),
+        hasBuffer: Boolean(dash.buffered),
       },
       scoreRegistered,
       topScoresCount: scoreStore.getTopScores().length,
@@ -588,22 +687,61 @@ function bootstrap() {
         }
       }
 
-      // ブーメラン投擲入力の消費（未入手・飛行中は完全に無視）
+      // 現在の自動照準ターゲットを計算（投げられる時のみ）
+      currentAimTarget = findBoomerangAimTarget(boomerang, player, enemies);
+
+      // ブーメラン投擲入力の消費（自動照準がいればその方向へ、いなければ入力/向き方向へ）
       const throwReq = input.consumeThrowRequest(player, scene);
       if (throwReq) {
-        if (throwBoomerang(boomerang, player, throwReq.dirX, throwReq.dirZ)) {
+        const tx = currentAimTarget ? currentAimTarget.dirX : throwReq.dirX;
+        const tz = currentAimTarget ? currentAimTarget.dirZ : throwReq.dirZ;
+        if (throwBoomerang(boomerang, player, tx, tz)) {
+          currentAimTarget = null;
           updateBoomerangHud();
         }
       }
 
-      // ダッシュ入力の消費
-      const dashReq = input.consumeDashRequest(player, scene);
-      if (dashReq && dash.activeTimer <= 0 && dash.cooldownTimer <= 0) {
+      // クールダウン更新（先に減算してから先行入力をチェック）
+      if (dash.activeTimer <= 0 && dash.cooldownTimer > 0) {
+        dash.cooldownTimer = Math.max(0, dash.cooldownTimer - dt);
+      }
+
+      const startDashFromReq = (req) => {
         dash.activeTimer = CONFIG.dash.durationSec;
-        dash.dirX = dashReq.dirX;
-        dash.dirZ = dashReq.dirZ;
+        dash.dirX = req.dirX;
+        dash.dirZ = req.dirZ;
+        dash.buffered = null;
         player.facingAngle = Math.atan2(dash.dirX, dash.dirZ);
         scene.spawnPickupBurst(player.x, player.y + 0.18, player.z);
+        // カーソル追従ダッシュが実際に開始した瞬間だけ古い目標を抑制
+        if (req.fromFollowClick) {
+          input.suppressFollowAtCursor(req.clientX, req.clientY);
+        }
+      };
+
+      // ダッシュ入力の消費（回復完了0.20秒以内なら1件だけ先行予約）
+      const dashReq = input.consumeDashRequest(player, scene);
+      if (dashReq) {
+        if (dash.activeTimer <= 0 && dash.cooldownTimer <= 0) {
+          startDashFromReq(dashReq);
+        } else if (
+          dash.activeTimer <= 0 &&
+          dash.cooldownTimer <= CONFIG.dash.bufferWindowSec &&
+          !dash.buffered
+        ) {
+          dash.buffered = {
+            dirX: dashReq.dirX,
+            dirZ: dashReq.dirZ,
+            fromFollowClick: Boolean(dashReq.fromFollowClick),
+            clientX: dashReq.clientX,
+            clientY: dashReq.clientY,
+          };
+        }
+      }
+
+      // 先行入力の発動
+      if (dash.activeTimer <= 0 && dash.cooldownTimer <= 0 && dash.buffered) {
+        startDashFromReq(dash.buffered);
       }
 
       let totalMoveX = 0;
@@ -625,10 +763,6 @@ function bootstrap() {
           dash.cooldownTimer = CONFIG.dash.cooldownSec;
         }
       } else {
-        if (dash.cooldownTimer > 0) {
-          dash.cooldownTimer = Math.max(0, dash.cooldownTimer - dt);
-        }
-
         const mv = input.getMoveVector(player, scene);
         if (mv.strength > 0.001) {
           isMoving = true;
@@ -698,6 +832,7 @@ function bootstrap() {
       pellets,
       fruit,
       boomerang,
+      aimTarget: currentAimTarget,
       enemies,
       remainingCount,
       bridgeTargetOpacity,

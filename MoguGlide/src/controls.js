@@ -1,11 +1,9 @@
 /**
- * 空とぶモグの光の庭 — 入力コントローラー（STEP 4）
- * - スマホ：ドラッグ移動・フリック/ボタンダッシュ・短タップ or 2本目タップでブーメラン投擲
- *           選択式の「傾き操作」（基準姿勢リセット対応、不可時はドラッグへ安全フォールバック）
- *           傾き操作中は画面タップでダッシュ、葉ボタンで投擲
- * - PC　　：ドラッグ方式（初期値）／カーソル追従方式の切替
- *           右クリックでカーソル方向へブーメラン投擲（移動開始・ダッシュはしない）
- *           Space/Shift/ボタンでダッシュ、Eキー/葉ボタンでも投擲可能
+ * 空とぶモグの光の庭 — 入力コントローラー（STEP 4.5）
+ * - PC左ドラッグ中に右クリックしても1回だけブーメランを投げられ、左ドラッグは継続（右ボタンでフリック誤爆しない）
+ * - PCカーソル追従中、ダッシュ回復待ちの左クリックでは移動を止めない（実際に発動した時だけ抑制）
+ * - ブーメラン投擲は自動照準方向を優先し、対象がいなければ進行方向/向き方向へ発射
+ * - スマホ：左親指で移動しながら右親指で大きなダッシュ／ブーメランボタンを操作可能
  */
 import { CONFIG } from './config.js';
 
@@ -56,6 +54,10 @@ export class InputController {
     this.dragDirX = 0;
     this.dragDirZ = 0;
     this.dragStrength = 0;
+    this.usedRightClickDuringDrag = false;
+
+    // 右ボタン状態（Chromiumで左ドラッグ中の右クリックを1回だけ検出）
+    this.rightMouseDown = false;
 
     // フリックダッシュ＆短タップ投擲検出用
     this.dragStartX = 0;
@@ -78,8 +80,8 @@ export class InputController {
     this.keys = new Set();
 
     // 要求キュー
-    this.pendingDash = null;  // { mode: 'dir' | 'cursor' | 'facing', dirX, dirZ, clientX, clientY }
-    this.pendingThrow = null; // { mode: 'dir' | 'cursor' | 'facing', dirX, dirZ, clientX, clientY }
+    this.pendingDash = null;  // { mode, dirX, dirZ, clientX, clientY, fromFollowClick }
+    this.pendingThrow = null; // { mode, dirX, dirZ, clientX, clientY }
 
     const likelyTouch =
       (typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches) ||
@@ -110,9 +112,6 @@ export class InputController {
     this._notifyModeChange();
   }
 
-  /**
-   * スマホの「ドラッグ／傾き操作」を切り替える。利用不可時は { ok: false, reason } を返す。
-   */
   async setTouchControlMode(mode) {
     if (mode === 'drag') {
       this._stopTiltListener();
@@ -190,6 +189,7 @@ export class InputController {
 
   resetAll() {
     this._endDrag();
+    this.rightMouseDown = false;
     this.mouseActive = false;
     this.followSuppressed = true;
     this.suppressOriginX = this.mouseClientX;
@@ -199,36 +199,68 @@ export class InputController {
     this.pendingThrow = null;
   }
 
+  /**
+   * カーソル追従ダッシュが「実際に発動した瞬間」にだけ古いカーソル位置への追従を抑制する。
+   */
+  suppressFollowAtCursor(clientX, clientY) {
+    this.followSuppressed = true;
+    this.suppressOriginX = typeof clientX === 'number' ? clientX : this.mouseClientX;
+    this.suppressOriginY = typeof clientY === 'number' ? clientY : this.mouseClientY;
+  }
+
   triggerButtonDash() {
     if (!this.enabled) return;
-    if (this.dragPointerId !== null && this.dragStrength > 0.05) {
-      this.pendingDash = { mode: 'dir', dirX: this.dragDirX, dirZ: this.dragDirZ };
-      return;
-    }
     const keyDir = this._getKeyDirection();
     if (keyDir) {
-      this.pendingDash = { mode: 'dir', dirX: keyDir.dirX, dirZ: keyDir.dirZ };
+      this.pendingDash = { mode: 'dir', dirX: keyDir.dirX, dirZ: keyDir.dirZ, fromFollowClick: false };
+      return;
+    }
+    if (this.isTouchMode && this.touchControlMode === 'tilt') {
+      const tv = this._getTiltVector();
+      if (tv.strength > 0.05) {
+        this.pendingDash = { mode: 'dir', dirX: tv.dirX, dirZ: tv.dirZ, fromFollowClick: false };
+        return;
+      }
+    }
+    if (this.dragPointerId !== null && this.dragStrength > 0.05) {
+      this.pendingDash = { mode: 'dir', dirX: this.dragDirX, dirZ: this.dragDirZ, fromFollowClick: false };
       return;
     }
     if (!this.isTouchMode && this.pcMode === 'follow' && this.mouseActive && !this.followSuppressed) {
-      this.pendingDash = { mode: 'cursor', clientX: this.mouseClientX, clientY: this.mouseClientY };
+      this.pendingDash = {
+        mode: 'cursor',
+        clientX: this.mouseClientX,
+        clientY: this.mouseClientY,
+        fromFollowClick: false,
+      };
       return;
     }
-    this.pendingDash = { mode: 'facing' };
+    this.pendingDash = { mode: 'facing', fromFollowClick: false };
   }
 
   triggerButtonThrow() {
     if (!this.enabled) return;
-    if (this.dragPointerId !== null && this.dragStrength > 0.05) {
-      this.pendingThrow = { mode: 'dir', dirX: this.dragDirX, dirZ: this.dragDirZ };
-      return;
-    }
     const keyDir = this._getKeyDirection();
     if (keyDir) {
       this.pendingThrow = { mode: 'dir', dirX: keyDir.dirX, dirZ: keyDir.dirZ };
       return;
     }
+    if (this.dragPointerId !== null && this.dragStrength > 0.05) {
+      this.pendingThrow = { mode: 'dir', dirX: this.dragDirX, dirZ: this.dragDirZ };
+      return;
+    }
     this.pendingThrow = { mode: 'facing' };
+  }
+
+  _queueRightClickThrow(clientX, clientY) {
+    if (!this.enabled || this.rightMouseDown) return;
+    this.rightMouseDown = true;
+    this.mouseClientX = clientX;
+    this.mouseClientY = clientY;
+    if (this.dragPointerId !== null && this.dragPointerType === 'mouse') {
+      this.usedRightClickDuringDrag = true;
+    }
+    this.pendingThrow = { mode: 'cursor', clientX, clientY };
   }
 
   _resolveRequestDirection(req, player, scene) {
@@ -254,7 +286,15 @@ export class InputController {
   consumeDashRequest(player, scene) {
     const req = this.pendingDash;
     this.pendingDash = null;
-    return this._resolveRequestDirection(req, player, scene);
+    if (!req) return null;
+    const dir = this._resolveRequestDirection(req, player, scene);
+    if (!dir) return null;
+    return {
+      ...dir,
+      fromFollowClick: Boolean(req.fromFollowClick),
+      clientX: req.clientX,
+      clientY: req.clientY,
+    };
   }
 
   consumeThrowRequest(player, scene) {
@@ -305,6 +345,18 @@ export class InputController {
     this.canvas.addEventListener('touchmove', (e) => e.preventDefault(), opts);
     this.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
+    // Chromiumで左ドラッグ中に右クリックした時は pointerdown が来ず mousedown(button=2) が来る
+    this.canvas.addEventListener('mousedown', (e) => {
+      if (e.button === 2) {
+        this._queueRightClickThrow(e.clientX, e.clientY);
+      }
+    });
+    window.addEventListener('mouseup', (e) => {
+      if (e.button === 2) {
+        this.rightMouseDown = false;
+      }
+    });
+
     this.canvas.addEventListener('pointerdown', (e) => this._onPointerDown(e));
     window.addEventListener('pointermove', (e) => this._onPointerMove(e));
     window.addEventListener('pointerup', (e) => this._onPointerUp(e));
@@ -313,6 +365,7 @@ export class InputController {
     document.addEventListener('pointerleave', () => {
       this.mouseActive = false;
       this.followSuppressed = true;
+      this.rightMouseDown = false;
       this._endDrag();
     });
     this.canvas.addEventListener('pointerleave', (e) => {
@@ -337,7 +390,7 @@ export class InputController {
         if (!e.repeat) {
           this.triggerButtonDash();
         }
-      } else if (this.enabled && e.code === 'KeyE') {
+      } else if (this.enabled && (e.code === 'KeyE' || e.code === 'KeyQ')) {
         if (!e.repeat) {
           this.triggerButtonThrow();
         }
@@ -360,6 +413,7 @@ export class InputController {
     this.dragStartY = e.clientY;
     this.dragStartTime = performance.now();
     this.flickEvaluated = false;
+    this.usedRightClickDuringDrag = false;
     this.dragDirX = 0;
     this.dragDirZ = 0;
     this.dragStrength = 0;
@@ -375,11 +429,9 @@ export class InputController {
   _onPointerDown(e) {
     if (!this.enabled) return;
 
-    // PC右クリック：STEP 4 ブーメランをカーソル方向へ投げる（移動開始・ダッシュはしない）
+    // 右クリック（mousedown が来ないブラウザ向けフォールバック、二重発射は rightMouseDown で防止）
     if (e.pointerType === 'mouse' && e.button === 2) {
-      this.mouseClientX = e.clientX;
-      this.mouseClientY = e.clientY;
-      this.pendingThrow = { mode: 'cursor', clientX: e.clientX, clientY: e.clientY };
+      this._queueRightClickThrow(e.clientX, e.clientY);
       return;
     }
 
@@ -392,13 +444,11 @@ export class InputController {
       this.mouseActive = false;
       this.followSuppressed = true;
 
-      // 傾き操作中は画面タップでダッシュ
       if (this.touchControlMode === 'tilt') {
         this.triggerButtonDash();
         return;
       }
 
-      // ドラッグ中に別の指がタップしたら、移動を止めずにブーメラン投擲
       if (this.dragPointerId !== null) {
         this.triggerButtonThrow();
         return;
@@ -415,17 +465,25 @@ export class InputController {
         this.followSuppressed = true;
         this._startDrag(e, 'mouse');
       } else {
+        // STEP 4.5: ここでは followSuppressed を立てない（実際にダッシュが開始された時だけ抑制する）
         this.mouseActive = true;
-        this.followSuppressed = true;
-        this.suppressOriginX = e.clientX;
-        this.suppressOriginY = e.clientY;
-        this.pendingDash = { mode: 'cursor', clientX: e.clientX, clientY: e.clientY };
+        this.pendingDash = {
+          mode: 'cursor',
+          clientX: e.clientX,
+          clientY: e.clientY,
+          fromFollowClick: true,
+        };
       }
     }
   }
 
   _onPointerMove(e) {
     if (!this.enabled) return;
+
+    // 念のため Chromium で左ドラッグ中に buttons=3（右同時押し）だけを検知した時の補助
+    if (e.pointerType === 'mouse' && (e.buttons & 2) !== 0 && !this.rightMouseDown) {
+      this._queueRightClickThrow(e.clientX, e.clientY);
+    }
 
     if (this.dragPointerId !== null && e.pointerId === this.dragPointerId) {
       const margin = 2;
@@ -451,7 +509,7 @@ export class InputController {
           this.flickEvaluated = true;
         } else if (fdist >= C.flickMinDistPx && dtMs > 12) {
           if (fdist / dtMs >= C.flickMinSpeedPxPerMs) {
-            this.pendingDash = { mode: 'dir', dirX: fdx / fdist, dirZ: fdy / fdist };
+            this.pendingDash = { mode: 'dir', dirX: fdx / fdist, dirZ: fdy / fdist, fromFollowClick: false };
             this.flickEvaluated = true;
           }
         }
@@ -526,6 +584,11 @@ export class InputController {
   }
 
   _onPointerUp(e) {
+    if (e.pointerType === 'mouse' && e.button === 2) {
+      this.rightMouseDown = false;
+      return;
+    }
+
     if (this.dragPointerId === null || e.pointerId !== this.dragPointerId) return;
 
     const dtMs = performance.now() - this.dragStartTime;
@@ -534,7 +597,6 @@ export class InputController {
     const fdist = Math.hypot(fdx, fdy);
 
     if (e.type === 'pointerup') {
-      // スマホドラッグ時の短タップ → 進行方向（停止中は向き方向）へブーメラン投擲
       if (
         this.dragPointerType === 'touch' &&
         !this.flickEvaluated &&
@@ -544,8 +606,8 @@ export class InputController {
         this.pendingThrow = { mode: 'facing' };
       }
 
-      // PCドラッグ方式：短く素早く払って離した時だけフリックダッシュを1回発動
-      if (this.dragPointerType === 'mouse' && !this.flickEvaluated) {
+      // 左ドラッグ中に右クリックしていたら、左を離したときにフリックダッシュを誤発動しない
+      if (this.dragPointerType === 'mouse' && !this.flickEvaluated && !this.usedRightClickDuringDrag) {
         const C = CONFIG.controls;
         if (
           e.clientX >= 0 &&
@@ -557,7 +619,7 @@ export class InputController {
           fdist >= C.pcFlickMinDistPx &&
           fdist / dtMs >= C.pcFlickMinSpeedPxPerMs
         ) {
-          this.pendingDash = { mode: 'dir', dirX: fdx / fdist, dirZ: fdy / fdist };
+          this.pendingDash = { mode: 'dir', dirX: fdx / fdist, dirZ: fdy / fdist, fromFollowClick: false };
         }
       }
     }
@@ -578,6 +640,7 @@ export class InputController {
     this.dragDirX = 0;
     this.dragDirZ = 0;
     this.dragStrength = 0;
+    this.usedRightClickDuringDrag = false;
     this._updateJoystickUI(false);
   }
 
@@ -606,18 +669,15 @@ export class InputController {
       return { dirX: 0, dirZ: 0, strength: 0 };
     }
 
-    // 1) キーボード入力を最優先
     const keyDir = this._getKeyDirection();
     if (keyDir) {
       return { dirX: keyDir.dirX, dirZ: keyDir.dirZ, strength: 1 };
     }
 
-    // 2) スマホ傾き操作
     if (this.isTouchMode && this.touchControlMode === 'tilt') {
       return this._getTiltVector();
     }
 
-    // 3) ドラッグ入力（スマホタッチ・PC左ドラッグ）
     if (this.dragPointerId !== null) {
       return {
         dirX: this.dragDirX,
@@ -626,7 +686,6 @@ export class InputController {
       };
     }
 
-    // 4) PCカーソル追従方式
     if (!this.isTouchMode && this.pcMode === 'follow' && this.mouseActive && !this.followSuppressed) {
       const hit = scene.projectPointerToWorldPlane(this.mouseClientX, this.mouseClientY, player.y);
       if (hit) {

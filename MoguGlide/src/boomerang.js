@@ -17,21 +17,26 @@ export const BOOM_STATE_NONE = 'none';         // 未入手
 export const BOOM_STATE_READY = 'ready';       // 投げられる
 export const BOOM_STATE_FLYING = 'flying';     // 飛行中
 
-export function createBoomerangState({ forceSpawn = false, rng = Math.random } = {}) {
+export function createBoomerangState({
+  forceSpawn = false,
+  rng = Math.random,
+  pickupPos = CONFIG.boomerang.pickupPos,
+  carryReady = false,
+} = {}) {
   const B = CONFIG.boomerang;
-  const shouldSpawn = forceSpawn || B.forceSpawnForTest || rng() < B.spawnChance;
-  const p = B.pickupPos;
+  const p = pickupPos || B.pickupPos;
+  const shouldSpawn = !carryReady && (forceSpawn || B.forceSpawnForTest || rng() < B.spawnChance);
 
   return {
     // 状態: 'none' | 'ready' | 'flying'
-    status: BOOM_STATE_NONE,
+    status: carryReady ? BOOM_STATE_READY : BOOM_STATE_NONE,
     phase: 'outbound', // 'outbound' | 'returning'
     spinAngle: 0,
 
     // フィールド上のレア出現アイテム
     pickup: {
       active: shouldSpawn,
-      collected: false,
+      collected: carryReady,
       x: p.x,
       z: p.z,
       y: getSurfaceHeight(p.x, p.z, p.layer) + 0.52,
@@ -105,6 +110,78 @@ export function throwBoomerang(boom, player, dirX, dirZ) {
   boom.traveledDist = 0;
   boom.hitEnemyIdsThisPhase = new Set();
   return true;
+}
+
+/**
+ * 現在の射程・接続路面・壁判定を考慮して、往路で実際に届く最も近い敵を自動照準する。
+ * - 橋の上下、壁の向こう、捕食済み、復帰予告中の敵は除外する。
+ * - 投げられる状態（BOOM_STATE_READY）のときだけ返す。
+ */
+export function findBoomerangAimTarget(boom, player, enemies) {
+  if (!boom || boom.status !== BOOM_STATE_READY) return null;
+
+  const B = CONFIG.boomerang;
+  let best = null;
+
+  for (const enemy of enemies) {
+    if (!enemy || enemy.aiState === 'eaten' || enemy.aiState === 'respawning') continue;
+    if (!areOnConnectedSurface(player, enemy)) continue;
+
+    const dx = enemy.x - player.x;
+    const dz = enemy.z - player.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist > B.maxRange + enemy.hitRadius) continue;
+
+    const dirX = dist > 1e-4 ? dx / dist : Math.sin(player.facingAngle);
+    const dirZ = dist > 1e-4 ? dz / dist : Math.cos(player.facingAngle);
+
+    // 実際に往路の壁判定で敵まで届くかシミュレート（壁越しの敵を除外）
+    let simX = player.x;
+    let simZ = player.z;
+    let simLayer = player.layer;
+    let traveled = 0;
+    const stepDist = B.maxFlightSubstep;
+    const maxSteps = Math.ceil((Math.min(B.maxRange, dist + 0.5)) / stepDist) + 2;
+    const hitDistSq = (B.hitRadius + enemy.hitRadius) ** 2;
+    let reachable = false;
+
+    for (let s = 0; s < maxSteps; s++) {
+      const checkDistSq = (enemy.x - simX) ** 2 + (enemy.z - simZ) ** 2;
+      if (checkDistSq <= hitDistSq) {
+        if (areOnConnectedSurface({ x: simX, z: simZ, y: getSurfaceHeight(simX, simZ, simLayer), layer: simLayer }, enemy)) {
+          reachable = true;
+        }
+        break;
+      }
+      if (traveled >= B.maxRange) break;
+
+      const resolved = resolvePlayerMove(
+        { x: simX, z: simZ, y: getSurfaceHeight(simX, simZ, simLayer), layer: simLayer },
+        dirX * stepDist,
+        dirZ * stepDist,
+        0.24
+      );
+      const moved = Math.hypot(resolved.x - simX, resolved.z - simZ);
+      simX = resolved.x;
+      simZ = resolved.z;
+      simLayer = resolved.layer;
+      traveled += moved;
+
+      if (moved < stepDist * 0.4) {
+        // 壁に当たって届かないか最後にもう一度命中範囲を確認
+        if ((enemy.x - simX) ** 2 + (enemy.z - simZ) ** 2 <= hitDistSq) {
+          reachable = true;
+        }
+        break;
+      }
+    }
+
+    if (reachable && (!best || dist < best.dist)) {
+      best = { enemy, dirX, dirZ, dist };
+    }
+  }
+
+  return best;
 }
 
 /**
