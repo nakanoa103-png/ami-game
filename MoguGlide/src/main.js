@@ -637,6 +637,8 @@ function bootstrap() {
         z: Number(e.z.toFixed(2)),
         layer: e.layer,
         aiState: e.aiState,
+        chargeTelegraphTimer: Number((e.chargeTelegraphTimer || 0).toFixed(2)),
+        chargeLockTimer: Number((e.chargeLockTimer || 0).toFixed(2)),
       })),
     }),
   };

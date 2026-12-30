@@ -95,8 +95,10 @@ export const CONFIG = {
       minCornerSpeedRatio: 0.42, // 急カーブ時の最低速度比
       brakeStartAngleDeg: 18,    // この角度差から減速開始
       brakeFullAngleDeg: 95,     // この角度差以上で最大減速
-      chargeLockDist: 5.8,       // この距離以内で正面にいると直線突進をロック
-      chargeLockDurationSec: 0.65, // ロック後まっすぐ突進する時間（ジャンプ回避が気持ちよく決まる）
+      chargeLockDist: 5.8,         // この距離以内で正面にいると突進予告を開始
+      chargeTelegraphSec: 0.30,    // 身構えて赤点滅＋矢印予告線を出す時間（直進時間とは別枠）
+      chargeTelegraphMaxLen: 4.6,  // 予告線の最大長さ（壁で止まる）
+      chargeLockDurationSec: 0.65, // 予告後にまっすぐ突進する時間（ジャンプ回避が気持ちよく決まる）
       spawn: { x: -10.0, z: -6.0, layer: 'ground', facingAngle: Math.PI },
       hoverAmp: 0.06,
       hoverSpeed: 5.2,

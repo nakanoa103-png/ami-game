@@ -743,6 +743,31 @@ function buildSpeederEnemyMesh(alertTex, searchTex) {
   stunRing.visible = false;
   root.add(stunRing);
 
+  // 突進予告の矢印ライン（+Z方向へ伸び、長さは壁手前で調整）
+  const chargeArrowGroup = new THREE.Group();
+  chargeArrowGroup.position.y = 0.14;
+  const arrowMat = new THREE.MeshBasicMaterial({
+    color: 0xff2a2a,
+    transparent: true,
+    opacity: 0.9,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const shaft = new THREE.Mesh(new THREE.PlaneGeometry(0.32, 1.0), arrowMat);
+  shaft.rotation.x = -Math.PI / 2;
+  shaft.position.z = 0.5;
+  chargeArrowGroup.add(shaft);
+
+  const headShape = new THREE.ConeGeometry(0.38, 0.65, 3);
+  const arrowHead = new THREE.Mesh(headShape, arrowMat);
+  arrowHead.rotation.x = Math.PI / 2;
+  arrowHead.scale.set(1.0, 1.0, 0.2);
+  arrowHead.position.z = 1.0;
+  chargeArrowGroup.add(arrowHead);
+
+  chargeArrowGroup.visible = false;
+  root.add(chargeArrowGroup);
+
   return {
     root,
     bodyPivot,
@@ -750,6 +775,10 @@ function buildSpeederEnemyMesh(alertTex, searchTex) {
     searchSprite,
     respawnRing,
     stunRing,
+    chargeArrowGroup,
+    chargeArrowShaft: shaft,
+    chargeArrowHead: arrowHead,
+    chargeArrowMat: arrowMat,
     mainMat: bodyMat,
     normalColor: 0x00bcd4,
     normalEmissive: 0x006064,
@@ -1655,6 +1684,7 @@ export class GardenScene {
         entry.searchSprite.visible = false;
         entry.respawnRing.visible = false;
         if (entry.stunRing) entry.stunRing.visible = false;
+        if (entry.chargeArrowGroup) entry.chargeArrowGroup.visible = false;
         continue;
       }
 
@@ -1664,6 +1694,7 @@ export class GardenScene {
         entry.searchSprite.visible = false;
         entry.respawnRing.visible = true;
         if (entry.stunRing) entry.stunRing.visible = false;
+        if (entry.chargeArrowGroup) entry.chargeArrowGroup.visible = false;
         const pulse = 0.8 + Math.sin(time * 16.0) * 0.35;
         entry.respawnRing.scale.setScalar(pulse);
         continue;
@@ -1683,6 +1714,23 @@ export class GardenScene {
         }
       }
 
+      const isTelegraphing =
+        enemy.aiState !== 'frightened' &&
+        (enemy.stunTimer || 0) <= 0 &&
+        (enemy.chargeTelegraphTimer || 0) > 0;
+
+      if (entry.chargeArrowGroup) {
+        entry.chargeArrowGroup.visible = isTelegraphing;
+        if (isTelegraphing) {
+          const arrowLen = Math.max(0.8, enemy.chargeTelegraphLen || 3.2);
+          const shaftLen = Math.max(0.4, arrowLen - 0.65);
+          entry.chargeArrowShaft.scale.set(1, shaftLen, 1);
+          entry.chargeArrowShaft.position.z = shaftLen * 0.5;
+          entry.chargeArrowHead.position.z = shaftLen + 0.25;
+          entry.chargeArrowMat.opacity = 0.65 + (Math.sin(time * 38.0) > 0 ? 0.32 : 0);
+        }
+      }
+
       if (enemy.aiState === 'frightened') {
         if (flashBlue) {
           entry.mainMat.color.setHex(0x29b6f6);
@@ -1693,6 +1741,11 @@ export class GardenScene {
           entry.mainMat.emissive.setHex(0xffca28);
           entry.mainMat.emissiveIntensity = 0.35;
         }
+      } else if (isTelegraphing) {
+        const flashRed = Math.sin(time * 36.0) > 0;
+        entry.mainMat.color.setHex(flashRed ? 0xff1744 : 0xffab91);
+        entry.mainMat.emissive.setHex(0xd50000);
+        entry.mainMat.emissiveIntensity = flashRed ? 0.72 : 0.35;
       } else {
         entry.mainMat.color.setHex(entry.normalColor);
         entry.mainMat.emissive.setHex(entry.normalEmissive);

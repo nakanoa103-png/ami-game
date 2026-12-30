@@ -106,7 +106,9 @@ function createEnemyInstance(spec, initialTargetNodeId, initialPrevNodeId) {
     lastSeenX: x,
     lastSeenZ: z,
     lastSeenLayer: layer,
-    // 高速型の直線突進ロック用
+    // 高速型の直線突進予告＆ロック用
+    chargeTelegraphTimer: 0,
+    chargeTelegraphLen: 0,
     chargeLockTimer: 0,
     chargeDirX: 0,
     chargeDirZ: 0,
@@ -202,9 +204,49 @@ function moveEnemyToward(enemy, targetX, targetZ, speed, dt) {
 }
 
 /**
+ * ハヤテの実の予告・突進状態をすべて解除する（パワー餌・足止め・捕食・復帰時に必ず呼ぶ）。
+ */
+export function clearChargeState(enemy) {
+  enemy.chargeTelegraphTimer = 0;
+  enemy.chargeTelegraphLen = 0;
+  enemy.chargeLockTimer = 0;
+  enemy.chargeDirX = 0;
+  enemy.chargeDirZ = 0;
+}
+
+/**
+ * 突進方向へ壁に突き抜けない範囲の予告線長さを計算する。
+ */
+function computeChargePreviewLength(enemy, dirX, dirZ, maxLen) {
+  const step = 0.25;
+  let sx = enemy.x;
+  let sz = enemy.z;
+  let sl = enemy.layer;
+  let len = 0;
+  const maxSteps = Math.ceil(maxLen / step);
+  for (let i = 0; i < maxSteps; i++) {
+    const res = resolvePlayerMove(
+      { x: sx, z: sz, y: getSurfaceHeight(sx, sz, sl), layer: sl },
+      dirX * step,
+      dirZ * step,
+      enemy.wallRadius
+    );
+    const moved = Math.hypot(res.x - sx, res.z - sz);
+    sx = res.x;
+    sz = res.z;
+    sl = res.layer;
+    len += moved;
+    if (moved < step * 0.45) break;
+  }
+  return Math.max(0.6, Math.min(maxLen, len));
+}
+
+/**
  * パワー餌を食べた瞬間に敵を逃げ状態にする（既に食べられている敵はそのまま）。
+ * 予告中・突進中でも即座に解除する。
  */
 export function frightenEnemy(enemy) {
+  clearChargeState(enemy);
   if (enemy.aiState === 'eaten' || enemy.aiState === 'respawning') return;
   enemy.aiState = 'frightened';
   enemy.alertTimer = 0;
@@ -215,6 +257,7 @@ export function frightenEnemy(enemy) {
  * パワー効果中に敵を食べたときの処理。
  */
 export function markEnemyEaten(enemy) {
+  clearChargeState(enemy);
   enemy.aiState = 'eaten';
   enemy.alertTimer = 0;
   enemy.lostTimer = 0;
@@ -224,9 +267,10 @@ export function markEnemyEaten(enemy) {
 /**
  * パワー効果終了時の復帰処理。
  * - eaten の敵はモグから離れた安全な場所で予告表示してから復帰
- * - frightened の敵は巡回へ戻る
+ * - frightened の敵は巡回へ戻る（古い突進は再開しない）
  */
 export function endPowerForEnemy(enemy, player) {
+  clearChargeState(enemy);
   if (enemy.aiState === 'eaten') {
     const spot = pickFarthestRespawnPoint(player);
     enemy.x = spot.x;
@@ -248,7 +292,7 @@ export function endPowerForEnemy(enemy, player) {
 
 /**
  * 敵1体のAIを1フレーム進める。
- * isPowered が true の間に復帰予告が終了した場合は、逃走状態（frightened）で復帰させる。
+ * 優先順位：eaten -> respawning -> stunTimer -> frightened（全4種共通で逃走） -> 各タイプの通常AI
  */
 export function updateEnemy(
   enemy,
@@ -266,104 +310,27 @@ export function updateEnemy(
     enemy.respawnTimer -= dt;
     if (enemy.respawnTimer <= 0) {
       enemy.respawnTimer = 0;
+      clearChargeState(enemy);
       enemy.aiState = isPowered ? 'frightened' : 'patrol';
     }
     return;
   }
 
-  // 足止め中（ブーメラン命中）：その場で停止するが、通常時の接触死亡は有効のまま
+  // 足止め中（ブーメラン命中）：予告・突進を中断し、その場で停止（通常接触死亡は維持）
   if (enemy.stunTimer > 0) {
+    clearChargeState(enemy);
     enemy.stunTimer = Math.max(0, enemy.stunTimer - dt);
+    if (enemy.stunTimer === 0 && isPowered) {
+      enemy.aiState = 'frightened';
+    }
     return;
   }
 
   const speed = CONFIG.player.moveSpeed * enemy.speedMultiplier;
 
-  // STEP 5 向け：高速型（直線は速いが急カーブでは減速。近づくと直線突進をロックし、ジャンプや横回避で通り過ぎる）
-  if (enemy.behavior === 'speeder') {
-    const spec = CONFIG.enemies.speeder;
-
-    // 突進ロック中はそのまま真っすぐ突進する（ジャンプで飛び越すと気持ちよく避けられる）
-    if (enemy.chargeLockTimer > 0) {
-      enemy.chargeLockTimer = Math.max(0, enemy.chargeLockTimer - dt);
-      const prevX = enemy.x;
-      const prevZ = enemy.z;
-      const resolved = resolvePlayerMove(
-        enemy,
-        enemy.chargeDirX * speed * dt,
-        enemy.chargeDirZ * speed * dt,
-        enemy.wallRadius
-      );
-      enemy.x = resolved.x;
-      enemy.z = resolved.z;
-      enemy.y = resolved.y;
-      enemy.layer = resolved.layer;
-      enemy.currentSpeedRatio = 1.0;
-      if (Math.hypot(enemy.x - prevX, enemy.z - prevZ) < speed * dt * 0.25) {
-        enemy.chargeLockTimer = 0;
-      }
-      return;
-    }
-
-    const canSee = canEnemySeePlayer(enemy, player, occluders);
-    const distToPlayer = Math.hypot(player.x - enemy.x, player.z - enemy.z);
-    if (canSee && distToPlayer <= spec.chargeLockDist && distToPlayer > 0.2) {
-      enemy.chargeDirX = (player.x - enemy.x) / distToPlayer;
-      enemy.chargeDirZ = (player.z - enemy.z) / distToPlayer;
-      enemy.facingAngle = Math.atan2(enemy.chargeDirX, enemy.chargeDirZ);
-      enemy.chargeLockTimer = spec.chargeLockDurationSec;
-      enemy.currentSpeedRatio = 1.0;
-      return;
-    }
-
-    const tx = canSee ? player.x : (getNodeById(enemy.targetNodeId)?.x ?? enemy.x);
-    const tz = canSee ? player.z : (getNodeById(enemy.targetNodeId)?.z ?? enemy.z);
-    if (!canSee && Math.hypot(tx - enemy.x, tz - enemy.z) < 0.85) {
-      const targetNode = getNodeById(enemy.targetNodeId) || findNearestNode(enemy.x, enemy.z);
-      const next = chooseNextPatrolNode(enemy, targetNode, rng);
-      enemy.prevNodeId = enemy.targetNodeId;
-      enemy.targetNodeId = next.id;
-    }
-
-    const desiredAngle = Math.atan2(tx - enemy.x, tz - enemy.z);
-    let diff = ((desiredAngle - enemy.facingAngle + Math.PI) % (Math.PI * 2)) - Math.PI;
-    if (diff < -Math.PI) diff += Math.PI * 2;
-    const absDiff = Math.abs(diff);
-
-    // 進行方向と目標の角度差に応じて減速（直線は全速、急カーブほど強く減速）
-    const startRad = (spec.brakeStartAngleDeg * Math.PI) / 180;
-    const fullRad = (spec.brakeFullAngleDeg * Math.PI) / 180;
-    const brakeT = Math.max(0, Math.min(1, (absDiff - startRad) / Math.max(0.01, fullRad - startRad)));
-    const speedRatio = 1 - brakeT * (1 - spec.minCornerSpeedRatio);
-    const currentSpeed = speed * speedRatio;
-
-    // 減速している分だけ旋回レートが少し上がる
-    const turnRate = (enemy.maxTurnRateRadPerSec || spec.maxTurnRateRadPerSec) * (1 + brakeT * (spec.cornerTurnBoost - 1));
-    const maxTurn = turnRate * dt;
-    enemy.facingAngle += Math.max(-maxTurn, Math.min(maxTurn, diff));
-
-    const mx = Math.sin(enemy.facingAngle) * currentSpeed * dt;
-    const mz = Math.cos(enemy.facingAngle) * currentSpeed * dt;
-    const resolved = resolvePlayerMove(enemy, mx, mz, enemy.wallRadius);
-    enemy.x = resolved.x;
-    enemy.z = resolved.z;
-    enemy.y = resolved.y;
-    enemy.layer = resolved.layer;
-    enemy.currentSpeedRatio = speedRatio;
-    return;
-  }
-
-  // STEP 5 向け：先回り型（速度0.60・モグの進行方向先の合流地点を狙う）
-  if (enemy.behavior === 'ambusher') {
-    const lead = enemy.leadDistance || 4.2;
-    const aimX = player.x + Math.sin(player.facingAngle || 0) * lead;
-    const aimZ = player.z + Math.cos(player.facingAngle || 0) * lead;
-    moveEnemyToward(enemy, aimX, aimZ, speed, dt);
-    return;
-  }
-
-  // 逃げ状態：モグから遠ざかる方向へ移動（コーナーで詰まらないようノードも併用）
+  // 【最優先】逃げ状態：ヤリ・ワタ・ハヤテ・ヨミの全4種ともモグから逃げる
   if (enemy.aiState === 'frightened') {
+    clearChargeState(enemy);
     const fleeSpeed = speed * CONFIG.power.fleeSpeedMultiplier;
     const dx = enemy.x - player.x;
     const dz = enemy.z - player.z;
@@ -374,7 +341,6 @@ export function updateEnemy(
       const beforeX = enemy.x;
       const beforeZ = enemy.z;
       moveEnemyToward(enemy, fx, fz, fleeSpeed, dt);
-      // もし壁に当たってあまり動けなければ、モグから遠い巡回ノードへ逃げる
       if (Math.hypot(enemy.x - beforeX, enemy.z - beforeZ) < fleeSpeed * dt * 0.25) {
         let bestNode = null;
         let bestD = -1;
@@ -391,6 +357,108 @@ export function updateEnemy(
         }
       }
     }
+    return;
+  }
+
+  // 高速型（ハヤテの実）：0.30秒の身構え予告（方向固定）-> 0.65秒の1.18倍直進
+  if (enemy.behavior === 'speeder') {
+    const spec = CONFIG.enemies.speeder;
+
+    // 1) 身構え予告中：その場で停止して赤点滅＋矢印予告線を表示（方向は変更しない）
+    if (enemy.chargeTelegraphTimer > 0) {
+      enemy.chargeTelegraphTimer = Math.max(0, enemy.chargeTelegraphTimer - dt);
+      enemy.facingAngle = Math.atan2(enemy.chargeDirX, enemy.chargeDirZ);
+      enemy.currentSpeedRatio = 0;
+      if (enemy.chargeTelegraphTimer <= 1e-6) {
+        enemy.chargeTelegraphTimer = 0;
+        enemy.chargeTelegraphLen = 0;
+        enemy.chargeLockTimer = spec.chargeLockDurationSec;
+      }
+      return;
+    }
+
+    // 2) 直進突進中：予告どおりの方向へ1.18倍で直進（飛び越えられてもそのまま通り過ぎる）
+    if (enemy.chargeLockTimer > 0) {
+      enemy.chargeLockTimer = Math.max(0, enemy.chargeLockTimer - dt);
+      const prevX = enemy.x;
+      const prevZ = enemy.z;
+      const resolved = resolvePlayerMove(
+        enemy,
+        enemy.chargeDirX * speed * dt,
+        enemy.chargeDirZ * speed * dt,
+        enemy.wallRadius
+      );
+      enemy.x = resolved.x;
+      enemy.z = resolved.z;
+      enemy.y = resolved.y;
+      enemy.layer = resolved.layer;
+      enemy.currentSpeedRatio = 1.0;
+      if (Math.hypot(enemy.x - prevX, enemy.z - prevZ) < speed * dt * 0.25) {
+        clearChargeState(enemy);
+      }
+      return;
+    }
+
+    // 3) 視界内の正面5.8以内でモグを発見したら予告開始（方向を一度だけ固定）
+    const canSee = canEnemySeePlayer(enemy, player, occluders);
+    const distToPlayer = Math.hypot(player.x - enemy.x, player.z - enemy.z);
+    if (canSee && distToPlayer <= spec.chargeLockDist && distToPlayer > 0.2) {
+      enemy.chargeDirX = (player.x - enemy.x) / distToPlayer;
+      enemy.chargeDirZ = (player.z - enemy.z) / distToPlayer;
+      enemy.facingAngle = Math.atan2(enemy.chargeDirX, enemy.chargeDirZ);
+      enemy.chargeTelegraphTimer = spec.chargeTelegraphSec;
+      enemy.chargeTelegraphLen = computeChargePreviewLength(
+        enemy,
+        enemy.chargeDirX,
+        enemy.chargeDirZ,
+        spec.chargeTelegraphMaxLen
+      );
+      enemy.currentSpeedRatio = 0;
+      return;
+    }
+
+    // 4) 通常巡回・追跡（急カーブでは減速して旋回）
+    const tx = canSee ? player.x : (getNodeById(enemy.targetNodeId)?.x ?? enemy.x);
+    const tz = canSee ? player.z : (getNodeById(enemy.targetNodeId)?.z ?? enemy.z);
+    if (!canSee && Math.hypot(tx - enemy.x, tz - enemy.z) < 0.85) {
+      const targetNode = getNodeById(enemy.targetNodeId) || findNearestNode(enemy.x, enemy.z);
+      const next = chooseNextPatrolNode(enemy, targetNode, rng);
+      enemy.prevNodeId = enemy.targetNodeId;
+      enemy.targetNodeId = next.id;
+    }
+
+    const desiredAngle = Math.atan2(tx - enemy.x, tz - enemy.z);
+    let diff = ((desiredAngle - enemy.facingAngle + Math.PI) % (Math.PI * 2)) - Math.PI;
+    if (diff < -Math.PI) diff += Math.PI * 2;
+    const absDiff = Math.abs(diff);
+
+    const startRad = (spec.brakeStartAngleDeg * Math.PI) / 180;
+    const fullRad = (spec.brakeFullAngleDeg * Math.PI) / 180;
+    const brakeT = Math.max(0, Math.min(1, (absDiff - startRad) / Math.max(0.01, fullRad - startRad)));
+    const speedRatio = 1 - brakeT * (1 - spec.minCornerSpeedRatio);
+    const currentSpeed = speed * speedRatio;
+
+    const turnRate = (enemy.maxTurnRateRadPerSec || spec.maxTurnRateRadPerSec) * (1 + brakeT * (spec.cornerTurnBoost - 1));
+    const maxTurn = turnRate * dt;
+    enemy.facingAngle += Math.max(-maxTurn, Math.min(maxTurn, diff));
+
+    const mx = Math.sin(enemy.facingAngle) * currentSpeed * dt;
+    const mz = Math.cos(enemy.facingAngle) * currentSpeed * dt;
+    const resolved = resolvePlayerMove(enemy, mx, mz, enemy.wallRadius);
+    enemy.x = resolved.x;
+    enemy.z = resolved.z;
+    enemy.y = resolved.y;
+    enemy.layer = resolved.layer;
+    enemy.currentSpeedRatio = speedRatio;
+    return;
+  }
+
+  // 先回り型（ヨミの実）：速度0.60・モグの進行方向先の合流地点を狙う
+  if (enemy.behavior === 'ambusher') {
+    const lead = enemy.leadDistance || 4.2;
+    const aimX = player.x + Math.sin(player.facingAngle || 0) * lead;
+    const aimZ = player.z + Math.cos(player.facingAngle || 0) * lead;
+    moveEnemyToward(enemy, aimX, aimZ, speed, dt);
     return;
   }
 

@@ -263,6 +263,12 @@ export function updateBoomerang(boom, player, enemies, dt) {
       if (edx * edx + edz * edz <= r * r) {
         boom.hitEnemyIdsThisPhase.add(enemy.id);
         enemy.stunTimer = Math.max(enemy.stunTimer || 0, B.stunDurationSec);
+        // ブーメランで足止めされたら突進予告・突進を即座に中断
+        enemy.chargeTelegraphTimer = 0;
+        enemy.chargeTelegraphLen = 0;
+        enemy.chargeLockTimer = 0;
+        enemy.chargeDirX = 0;
+        enemy.chargeDirZ = 0;
         hitEnemies.push(enemy);
       }
     }
