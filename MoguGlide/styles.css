@@ -67,7 +67,96 @@ body {
 #hud-top {
   top: max(10px, env(safe-area-inset-top));
   justify-content: space-between;
+  align-items: center;
   gap: 8px;
+}
+
+.hud-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.hud-badge {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+@media (max-width: 680px) {
+  #hud-top {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 5px;
+  }
+
+  .hud-row {
+    width: 100%;
+    display: flex;
+    align-items: center;
+  }
+
+  .hud-row-primary {
+    justify-content: space-between;
+    gap: 6px;
+  }
+
+  .hud-row-secondary {
+    justify-content: center;
+    gap: 8px;
+  }
+
+  .hud-stage-badge {
+    padding: 5px 9px;
+    font-size: 11px;
+  }
+
+  .hud-lives-badge {
+    padding: 5px 9px;
+  }
+
+  .lives-value {
+    font-size: 13px;
+  }
+
+  .hud-counter {
+    padding: 5px 10px;
+    gap: 4px;
+  }
+
+  .counter-label,
+  .counter-unit {
+    font-size: 11px;
+  }
+
+  .counter-value {
+    font-size: 16px;
+    min-width: 2ch;
+  }
+
+  .hud-score-badge,
+  .hud-hi-badge {
+    padding: 5px 11px;
+    gap: 5px;
+  }
+
+  .score-value {
+    font-size: 14px;
+  }
+
+  .power-hud {
+    top: calc(max(10px, env(safe-area-inset-top)) + 74px);
+  }
+}
+
+@media (max-width: 360px) {
+  .hud-badge {
+    padding-left: 8px;
+    padding-right: 8px;
+  }
+
+  .counter-value {
+    font-size: 15px;
+  }
 }
 
 #hud-bottom {

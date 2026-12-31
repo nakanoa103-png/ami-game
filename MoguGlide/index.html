@@ -32,15 +32,24 @@
   <div id="game-root" aria-label="空とぶモグの光の庭 ゲーム画面">
     <canvas id="game-canvas"></canvas>
 
-    <!-- プレイ中HUD（道を隠さないよう四隅・上下端にコンパクト配置） -->
+    <!-- プレイ中HUD（道を隠さないよう四隅・上下端にコンパクト配置、狭い縦画面は2段） -->
     <header id="hud-top" class="hud-layer">
-      <div class="hud-left-group">
+      <div class="hud-row hud-row-primary">
         <div id="stage-badge" class="hud-badge hud-stage-badge" aria-label="現在のステージ">
           <span id="stage-value">1/3面</span>
         </div>
         <div id="lives-badge" class="hud-badge hud-lives-badge" aria-label="残機">
           <span id="lives-value" class="lives-value">♥♥♥</span>
         </div>
+        <div id="dots-badge" class="hud-badge hud-counter" role="status" aria-live="polite">
+          <span class="dot-glyph" aria-hidden="true"></span>
+          <span class="counter-label">のこり</span>
+          <span id="dots-remaining" class="counter-value">60</span>
+          <span class="counter-unit">粒</span>
+        </div>
+      </div>
+
+      <div class="hud-row hud-row-secondary">
         <div class="hud-badge hud-score-badge" aria-label="スコア">
           <span class="score-label">SCORE</span>
           <span id="score-value" class="score-value">0</span>
@@ -50,13 +59,6 @@
           <span class="score-label">HI</span>
           <span id="hi-score-value" class="score-value">0</span>
         </button>
-      </div>
-
-      <div id="dots-badge" class="hud-badge hud-counter" role="status" aria-live="polite">
-        <span class="dot-glyph" aria-hidden="true"></span>
-        <span class="counter-label">のこり</span>
-        <span id="dots-remaining" class="counter-value">60</span>
-        <span class="counter-unit">粒</span>
       </div>
     </header>
 
@@ -92,7 +94,7 @@
         </div>
         <div class="sky-guide-row sky-guide-note">
           <dt>入手場所</dt>
-          <dd>下道の緑の葉を拾う</dd>
+          <dd id="sky-guide-boomerang-hint">緑の葉の出現候補（下道の南側）</dd>
         </div>
       </dl>
     </aside>
